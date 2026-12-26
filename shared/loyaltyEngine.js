@@ -10,7 +10,13 @@ function buildDefaultProgramConfig(restaurant = {}) {
     program_name: "Royal Biryani Club",
     card_title: `${restName} Loyalty Pass`,
     stamps_required: 6,
+    reward_type: "free_item",
     reward_item_name: "Free Signature Biryani",
+    reward_value: 0,
+    reward_menu_item_id: null,
+    reward_description: "Complimentary signature dish upon completing all stamps",
+    review_bonus_stamps: 1,
+    referral_bonus_stamps: 1,
     min_bill_amount: 0,
     visit_cadence_days: 14,
     lapse_reminder_days: 21,
@@ -47,7 +53,13 @@ async function ensureCustomerAndLoyaltySchema(sql) {
       program_name VARCHAR(150) DEFAULT 'Royal Biryani Club',
       card_title VARCHAR(180),
       stamps_required INT DEFAULT 6,
+      reward_type VARCHAR(30) DEFAULT 'free_item',
       reward_item_name VARCHAR(180) DEFAULT 'Free Signature Biryani',
+      reward_value NUMERIC(12,2) DEFAULT 0,
+      reward_menu_item_id INT,
+      reward_description TEXT,
+      review_bonus_stamps INT DEFAULT 1,
+      referral_bonus_stamps INT DEFAULT 1,
       min_bill_amount NUMERIC(12,2) DEFAULT 0,
       visit_cadence_days INT DEFAULT 14,
       lapse_reminder_days INT DEFAULT 21,
@@ -62,6 +74,16 @@ async function ensureCustomerAndLoyaltySchema(sql) {
       created_at TIMESTAMP DEFAULT NOW()
     )
   `;
+
+  await sql`
+    ALTER TABLE loyalty_programs
+      ADD COLUMN IF NOT EXISTS reward_type VARCHAR(30) DEFAULT 'free_item',
+      ADD COLUMN IF NOT EXISTS reward_value NUMERIC(12,2) DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS reward_menu_item_id INT,
+      ADD COLUMN IF NOT EXISTS reward_description TEXT,
+      ADD COLUMN IF NOT EXISTS review_bonus_stamps INT DEFAULT 1,
+      ADD COLUMN IF NOT EXISTS referral_bonus_stamps INT DEFAULT 1
+  `.catch(() => {});
 
   await sql`
     CREATE TABLE IF NOT EXISTS loyalty_cards (

@@ -2,37 +2,65 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sree Akshaya Inn Family Restaurant — Authentic Dining, Online Table Booking & Cloud POS</title>
-  <meta name="description" content="Sree Akshaya Inn Family Restaurant, Main Road Near V.S.M College, Ramachandrapuram. Authentic Veg & Non-Veg Soups, Starters, Curries, Biryanis, Tandoori & Sri Akshaya Catering Services. Book a table online or scan QR at your table.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Sree Akshaya Inn Family Restaurant — Authentic Dining, Online Table Booking &amp; Cloud POS</title>
+  <meta name="description" content="Sree Akshaya Inn Family Restaurant, Main Road Near V.S.M College, Ramachandrapuram. Authentic Veg & Non-Veg Soups, Starters, Curries, Biryanis, Tandoori & Sri Akshaya Catering Services. Powered by Inspenox.">
   <meta name="theme-color" content="#991b1b">
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/landing.css?v=20261226_v2">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/landing.css?v=20261226_v3">
 </head>
 <body>
-  <!-- HEADER -->
+  <!-- STICKY MENUBAR -->
   <header class="site-header">
     <div class="container header-inner">
       <a href="/" class="brand">
         <span class="brand-emblem" id="brandLogo">🍽️</span>
-        <div>
-          <div class="brand-name" id="brandName">Sree Akshaya Inn</div>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <span class="brand-name" id="brandName">Sree Akshaya Inn</span>
+            <span class="inspenox-mini-pill">by Inspenox</span>
+          </div>
           <div class="brand-sub" id="brandSub">Family Restaurant • Ramachandrapuram</div>
         </div>
       </a>
-      <nav class="nav-links">
-        <a href="#menu">Menu Showcase</a>
-        <a href="#book-table">Book a Table</a>
+
+      <nav class="nav-links" aria-label="Main Menu">
+        <a href="#specialties">Specialties</a>
+        <a href="#menu">Menu</a>
+        <a href="#book-table">Book Table</a>
+        <a href="#loyalty">Loyalty Club</a>
         <a href="#catering">Catering</a>
-        <a href="/card.html" class="nav-pill">🎁 Loyalty Card</a>
-        <a href="/menu.html" class="nav-pill">QR Menu Preview</a>
+        <a href="/track.html" class="nav-pill">📦 Track Order</a>
+        <a href="/card.html" class="nav-pill">🎁 Wallet Card</a>
+        <a href="/menu.html" class="nav-pill">📲 QR Menu</a>
         <a href="/admin" class="btn btn-gold btn-sm">POS / Staff Login</a>
         <button type="button" class="theme-btn" id="landingThemeBtn" title="Toggle Dark/Light Theme">🌙</button>
       </nav>
+
+      <div class="mobile-controls">
+        <button type="button" class="theme-btn" id="mobileThemeBtn" title="Toggle Dark/Light Theme">🌙</button>
+        <button type="button" class="hamburger-btn" id="mobileMenuBtn" aria-expanded="false" aria-controls="mobileNavDrawer">
+          <span>☰</span><span>Menu</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- MOBILE MENUBAR DRAWER -->
+    <div class="mobile-drawer" id="mobileNavDrawer" hidden>
+      <div class="mobile-drawer-grid">
+        <a href="#specialties" class="mnav-item">🏆 Specialties</a>
+        <a href="#menu" class="mnav-item">🍲 Live Menu</a>
+        <a href="#book-table" class="mnav-item">📅 Book Table</a>
+        <a href="#catering" class="mnav-item">🍱 Catering</a>
+        <a href="/menu.html" class="mnav-item highlight">📲 QR Ordering App</a>
+        <a href="/track.html" class="mnav-item">📦 Track Order</a>
+        <a href="/card.html" class="mnav-item">🎁 Loyalty Card</a>
+        <a href="/admin" class="mnav-item gold">🧾 Staff POS Login</a>
+      </div>
     </div>
   </header>
 
@@ -44,27 +72,49 @@
         <div class="hero-badges">
           <span class="pill-badge gold">⏱️ Every Order Takes 15mins</span>
           <span class="pill-badge">📍 <span id="heroCity">Ramachandrapuram</span></span>
+          <span class="pill-badge inspo-tag">⚡ Powered by Inspenox</span>
         </div>
         <h1 id="heroTitle">Royal Family Dining, Crafted Fresh in <span>15 Minutes</span></h1>
         <p class="hero-desc" id="heroDesc">
-          Welcome to <strong id="heroRestName">Sree Akshaya Inn Family Restaurant</strong> — Main Road, Near V.S.M College, Ramachandrapuram. Explore our signature Biryanis, sizzling Tandoori, Andhra curries, reserve your table online, or scan your table QR to order right from your seat.
+          Welcome to <strong id="heroRestName">Sree Akshaya Inn Family Restaurant</strong> — Main Road, Near V.S.M College, Ramachandrapuram. Explore our signature Dum Biryanis, sizzling Tandoori, rich Andhra curries, reserve your table online, or scan your table QR to order right from your seat.
         </p>
         <div class="hero-actions">
           <a href="#menu" class="btn btn-gold btn-lg">🍲 Explore Live Menu</a>
           <a href="#book-table" class="btn btn-outline btn-lg">📅 Book a Table</a>
-          <a href="/admin" class="btn btn-ghost btn-lg">🧾 Staff POS Login →</a>
+          <a href="/menu.html" class="btn btn-ghost btn-lg">📲 QR Menu App →</a>
         </div>
+
+        <!-- CURATED PHOTO GALLERY STRIP -->
+        <div class="hero-photo-strip" aria-label="Featured Kitchen Dishes">
+          <a href="#menu" class="hero-photo-chip" data-filter-q="biryani">
+            <img src="/api/inventory?action=dish-image&key=gen_chicken_dum_biryani&size=thumb" alt="Royal Dum Biryani">
+            <span>Dum Biryanis</span>
+          </a>
+          <a href="#menu" class="hero-photo-chip" data-filter-q="paneer">
+            <img src="/api/inventory?action=dish-image&key=gen_paneer_butter_masala&size=thumb" alt="Paneer Butter Masala">
+            <span>Rich Curries</span>
+          </a>
+          <a href="#menu" class="hero-photo-chip" data-filter-q="tandoori">
+            <img src="/api/inventory?action=dish-image&key=pdf_tandoori_full&size=thumb" alt="Sizzling Tandoori">
+            <span>Tandoori Grill</span>
+          </a>
+          <a href="#menu" class="hero-photo-chip" data-filter-q="prawn">
+            <img src="/api/inventory?action=dish-image&key=gen_prawn_fry&size=thumb" alt="Coastal Seafood Fry">
+            <span>Seafood Specials</span>
+          </a>
+        </div>
+
         <div class="hero-meta">
           <div>
             <strong id="heroPhone">95533 28899, 88866 56111</strong>
-            <span>Table Reservations & Catering</span>
+            <span>Table Reservations &amp; Catering</span>
           </div>
           <div>
-            <strong id="heroDishCount">190+ Dishes</strong>
-            <span>Fresh Veg, Egg & Non-Veg Kitchen</span>
+            <strong id="heroDishCount">197 Live Dishes</strong>
+            <span>Fresh Veg, Egg &amp; Non-Veg Kitchen</span>
           </div>
           <div>
-            <strong>AC Dining & Party Cabins</strong>
+            <strong>AC Dining &amp; Party Cabins</strong>
             <span>Instant QR Table Ordering</span>
           </div>
         </div>
@@ -76,11 +126,58 @@
           <select id="branchSelect" class="branch-select" style="display:none;" aria-label="Select Restaurant Branch"></select>
         </div>
         <div id="heroFeaturedList" class="featured-mini-list">
-          <div class="mini-skeleton">Loading live restaurant showcase...</div>
+          <div class="mini-skeleton">Loading live signature dishes...</div>
         </div>
         <div class="hero-card-footer">
           <a href="#book-table" class="btn btn-gold" style="width:100%;justify-content:center;">Reserve Your Table Now</a>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- KITCHEN VISUAL HIGHLIGHTS STRIP -->
+  <section id="specialties" class="section specialties-sec">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">TASTE OUR KITCHEN</span>
+          <h2>Popular Food Collections</h2>
+          <p class="section-sub">Tap any craving below to filter dishes directly from our live kitchen inventory.</p>
+        </div>
+      </div>
+      <div class="specialty-grid" id="specialtyCardsGrid">
+        <button type="button" class="specialty-card" data-jump-cat="biryani">
+          <img src="/api/inventory?action=dish-image&key=gen_chicken_dum_biryani&size=full" alt="Signature Dum Biryanis" loading="lazy">
+          <div class="specialty-overlay">
+            <span class="sp-tag">🔥 Most Ordered</span>
+            <strong>Dum Biryanis &amp; Pulavs</strong>
+            <small>Chicken, Mutton, Kaju &amp; Family Packs</small>
+          </div>
+        </button>
+        <button type="button" class="specialty-card" data-jump-cat="starter">
+          <img src="/api/inventory?action=dish-image&key=gen_chicken_65&size=full" alt="Crispy Starters" loading="lazy">
+          <div class="specialty-overlay">
+            <span class="sp-tag">⚡ Freshly Fried</span>
+            <strong>Crispy Veg &amp; Non-Veg Starters</strong>
+            <small>Chicken 65, Gobi Manchurian, Chilli Paneer</small>
+          </div>
+        </button>
+        <button type="button" class="specialty-card" data-jump-cat="tandoori">
+          <img src="/api/inventory?action=dish-image&key=pdf_tandoori_full&size=full" alt="Tandoori & Kebabs" loading="lazy">
+          <div class="specialty-overlay">
+            <span class="sp-tag">🪵 Clay Oven</span>
+            <strong>Tandoori, Kebabs &amp; Naans</strong>
+            <small>Smoky Tikka, Butter Naan &amp; Roti</small>
+          </div>
+        </button>
+        <button type="button" class="specialty-card" data-jump-cat="curries">
+          <img src="/api/inventory?action=dish-image&key=gen_paneer_butter_masala&size=full" alt="Signature Curries" loading="lazy">
+          <div class="specialty-overlay">
+            <span class="sp-tag">🍛 Chef Classics</span>
+            <strong>Andhra &amp; Mughlai Curries</strong>
+            <small>Paneer Butter Masala, Methi Chaman, Natukodi</small>
+          </div>
+        </button>
       </div>
     </div>
   </section>
@@ -90,9 +187,9 @@
     <div class="container">
       <div class="section-head">
         <div>
-          <span class="eyebrow">LIVE KITCHEN INVENTORY &amp; PHOTOS</span>
+          <span class="eyebrow">LIVE KITCHEN INVENTORY &amp; HD FOOD PHOTOS</span>
           <h2>Explore Our Menu Showcase</h2>
-          <p class="section-sub">Real-time dish availability &amp; compressed HD photos straight from our restaurant kitchen.</p>
+          <p class="section-sub">Real-time dish availability &amp; compressed HD photos stored securely from our kitchen.</p>
         </div>
         <div class="menu-filters">
           <input type="search" id="menuSearchInput" class="search-input" placeholder="🔍 Search Biryani, Paneer, Chicken 65...">
@@ -112,8 +209,46 @@
     </div>
   </section>
 
+  <!-- ROYAL LOYALTY WALLET PROMO -->
+  <section id="loyalty" class="section section-alt">
+    <div class="container loyalty-promo-grid">
+      <div class="loyalty-promo-copy">
+        <span class="eyebrow">DIGITAL WALLET LOYALTY REWARDS</span>
+        <h2 id="lpTitle">Join Royal Biryani Club — Collect <span id="lpStampsGoal">6</span> Stamps &amp; Earn <span id="lpRewardName">Free Signature Biryani</span>!</h2>
+        <p id="lpDesc">Save your dining card straight to <strong>Apple Wallet</strong>, <strong>Google Wallet</strong>, or <strong>Samsung Wallet</strong>. No app download or SMS spam — get lock-screen reminders and earn bonus stamps on Google reviews &amp; friend invites.</p>
+        <div class="wallet-badges-row">
+          <span class="w-pill">🍎 Apple Wallet</span>
+          <span class="w-pill">🤖 Google Wallet</span>
+          <span class="w-pill">🌌 Samsung Wallet</span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;">
+          <a href="/card.html" class="btn btn-gold btn-lg">🎁 Activate Your Loyalty Card</a>
+          <a href="/track.html" class="btn btn-outline btn-lg">📦 Track My Order</a>
+        </div>
+      </div>
+      <div class="loyalty-preview-card">
+        <div class="lp-card-top">
+          <div>
+            <strong id="lpCardBrand">Royal Biryani Club</strong>
+            <div style="font-size:12px;opacity:0.85;" id="lpCardSub">Sree Akshaya Inn VIP Pass</div>
+          </div>
+          <span class="lp-card-chip">PASS</span>
+        </div>
+        <div class="lp-stamps-row" id="lpPreviewStamps">
+          <div class="lp-st earned">🍚</div>
+          <div class="lp-st earned">🍚</div>
+          <div class="lp-st earned">🍚</div>
+          <div class="lp-st earned">🍚</div>
+          <div class="lp-st">5</div>
+          <div class="lp-st reward">🎁</div>
+        </div>
+        <div class="lp-card-foot" id="lpCardRewardLine">Complete 6 stamps → Unlock Free Signature Biryani!</div>
+      </div>
+    </div>
+  </section>
+
   <!-- ONLINE TABLE BOOKING -->
-  <section id="book-table" class="section section-alt">
+  <section id="book-table" class="section">
     <div class="container booking-grid">
       <div class="booking-info">
         <span class="eyebrow">INSTANT RESERVATIONS</span>
@@ -216,7 +351,10 @@
   <section id="catering" class="section">
     <div class="container">
       <div class="catering-banner">
-        <div>
+        <div class="catering-media">
+          <img src="/api/inventory?action=dish-image&key=gen_mutton_biryani&size=full" alt="Royal Biryani Feast Catering" loading="lazy">
+        </div>
+        <div class="catering-body">
           <span class="eyebrow">SRI AKSHAYA CATERING SERVICES • VEG &amp; NON-VEG</span>
           <h2>Authentic Catering for Weddings, Functions &amp; Birthdays</h2>
           <p id="cateringNote">Delicious traditional &amp; Mughlai feast menus delivered fresh and on time for marriages, family functions, and birthday celebrations across Ramachandrapuram &amp; Konaseema.</p>
@@ -224,10 +362,10 @@
             <span>📍 <strong id="footerAddress">Main Road, Near V.S.M College, Ramachandrapuram</strong></span>
             <span>📞 <strong id="footerPhone">95533 28899, 88866 56111</strong></span>
           </div>
-        </div>
-        <div class="catering-cta">
-          <a href="tel:9553328899" class="btn btn-gold btn-lg">📞 Call 95533 28899</a>
-          <a href="/menu.html" class="btn btn-outline btn-lg">📲 Open QR Menu View</a>
+          <div class="catering-cta" style="margin-top:16px;">
+            <a href="tel:9553328899" class="btn btn-gold btn-lg">📞 Call 95533 28899</a>
+            <a href="/menu.html" class="btn btn-outline btn-lg">📲 Open QR Menu View</a>
+          </div>
         </div>
       </div>
     </div>
@@ -250,13 +388,19 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>© 2026 <span id="copyrightName">Sree Akshaya Inn Family Restaurant</span> • Cloud iPOS</div>
-      <div>
-        <a href="#menu">Menu</a> · <a href="#book-table">Reservations</a> · <a href="/menu.html">QR Menu</a> · <a href="/admin">Staff POS Portal</a>
+      <div class="footer-brand-block">
+        <div style="font-weight:700;color:var(--text1);">© 2026 <span id="copyrightName">Sree Akshaya Inn Family Restaurant</span></div>
+        <div class="inspenox-credit">
+          <span class="inspenox-mark">IX</span>
+          <span>Powered by <strong>Inspenox</strong> • Cloud POS, QR Ordering &amp; Smart Wallet Loyalty</span>
+        </div>
+      </div>
+      <div class="footer-links-block">
+        <a href="#menu">Menu</a> · <a href="#book-table">Reservations</a> · <a href="/menu.html">QR Menu</a> · <a href="/track.html">Track Order</a> · <a href="/card.html">Loyalty Card</a> · <a href="/admin">Staff POS Portal</a>
       </div>
     </div>
   </footer>
 
-  <script src="/landing.js?v=20261226_v2"></script>
+  <script src="/landing.js?v=20261226_v3"></script>
 </body>
 </html>

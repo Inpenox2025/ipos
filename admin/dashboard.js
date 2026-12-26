@@ -709,6 +709,7 @@ window.ThermalPrinter = (function () {
           ${loyaltyQrSvg ? `${loyaltyQrSvg}<div style="font-size:9.5px;margin-top:2px;">Scan to add Loyalty Card to Apple/Google Wallet</div>` : ""}
         </div>` : ""}
       <div class="center" style="margin-top:8px;font-size:11px;font-weight:700;">THANK YOU! VISIT AGAIN</div>
+      <div class="center" style="margin-top:4px;font-size:9.5px;">Powered by Inspenox</div>
       <script>setTimeout(() => { window.print(); }, 250);</script>
     </body></html>`);
     win.document.close();
@@ -976,7 +977,7 @@ window.logout = logout;
 
 // ═══════════════ BOOTSTRAP ═══════════════
 function loadModules() {
-  const ver = "20261226_v3";
+  const ver = "20261226_v4";
   const files = [
     "/admin/modules/super-panel.js",
     "/admin/modules/analytics.js",

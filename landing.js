@@ -15,18 +15,45 @@
     search: ""
   };
 
-  // Theme toggle
+  // Theme toggle (sync desktop + mobile theme buttons)
   const themeBtn = document.getElementById("landingThemeBtn");
+  const mobileThemeBtn = document.getElementById("mobileThemeBtn");
   const savedTheme = localStorage.getItem("ipos_theme") || "dark";
   function applyTheme(t) {
     document.documentElement.setAttribute("data-theme", t);
     localStorage.setItem("ipos_theme", t);
-    if (themeBtn) themeBtn.textContent = t === "dark" ? "☀️" : "🌙";
+    const icon = t === "dark" ? "☀️" : "🌙";
+    if (themeBtn) themeBtn.textContent = icon;
+    if (mobileThemeBtn) mobileThemeBtn.textContent = icon;
   }
   applyTheme(savedTheme);
-  themeBtn?.addEventListener("click", () => {
+  function toggleTheme() {
     const cur = document.documentElement.getAttribute("data-theme") || "dark";
     applyTheme(cur === "dark" ? "light" : "dark");
+  }
+  themeBtn?.addEventListener("click", toggleTheme);
+  mobileThemeBtn?.addEventListener("click", toggleTheme);
+
+  // Mobile menubar drawer toggle
+  const mobileMenuBtn = document.getElementById("mobileMenuBtn");
+  const mobileDrawer = document.getElementById("mobileNavDrawer");
+  function setMobileMenu(open) {
+    if (!mobileDrawer || !mobileMenuBtn) return;
+    mobileDrawer.hidden = !open;
+    mobileMenuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    mobileMenuBtn.innerHTML = open ? "<span>✕</span><span>Close</span>" : "<span>☰</span><span>Menu</span>";
+  }
+  mobileMenuBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setMobileMenu(Boolean(mobileDrawer?.hidden));
+  });
+  mobileDrawer?.querySelectorAll("a").forEach((a) => {
+    a.addEventListener("click", () => setMobileMenu(false));
+  });
+  document.addEventListener("click", (e) => {
+    if (mobileDrawer && !mobileDrawer.hidden && !mobileDrawer.contains(e.target) && !mobileMenuBtn?.contains(e.target)) {
+      setMobileMenu(false);
+    }
   });
 
   // Set default booking date = today
@@ -108,6 +135,34 @@
       renderCategories();
       renderMenuGrid();
       loadBookingFloors(r.id);
+
+      // Update live Admin-configured Loyalty Club promo on Landing Page
+      const lp = data.loyalty_program;
+      if (lp) {
+        const stampsGoal = Number(lp.stamps_required || 6);
+        const rewardName = lp.reward_item_name || "Free Signature Biryani";
+        const progName = lp.program_name || "Royal Biryani Club";
+        const elGoal = document.getElementById("lpStampsGoal");
+        const elRew = document.getElementById("lpRewardName");
+        const elTitleBrand = document.getElementById("lpCardBrand");
+        const elCardSub = document.getElementById("lpCardSub");
+        const elFoot = document.getElementById("lpCardRewardLine");
+        const elStamps = document.getElementById("lpPreviewStamps");
+        if (elGoal) elGoal.textContent = String(stampsGoal);
+        if (elRew) elRew.textContent = rewardName;
+        if (elTitleBrand) elTitleBrand.textContent = progName;
+        if (elCardSub) elCardSub.textContent = `${r.name} VIP Pass`;
+        if (elFoot) elFoot.textContent = `Complete ${stampsGoal} stamps → Unlock ${rewardName}!`;
+        if (elStamps && stampsGoal >= 2 && stampsGoal <= 12) {
+          elStamps.style.gridTemplateColumns = `repeat(${Math.min(6, stampsGoal)}, 1fr)`;
+          const earnedDemo = Math.max(1, Math.min(stampsGoal - 1, Math.floor(stampsGoal * 0.65)));
+          elStamps.innerHTML = Array.from({ length: stampsGoal }).map((_, idx) => {
+            if (idx === stampsGoal - 1) return `<div class="lp-st reward">🎁</div>`;
+            if (idx < earnedDemo) return `<div class="lp-st earned">🍚</div>`;
+            return `<div class="lp-st">${idx + 1}</div>`;
+          }).join("");
+        }
+      }
     } catch (err) {
       document.getElementById("menuGrid").innerHTML = `<div class="empty-box">Unable to load menu right now.</div>`;
     }
@@ -254,6 +309,37 @@
       state.activeDiet = btn.dataset.diet;
       document.querySelectorAll(".diet-pill").forEach((b) => b.classList.toggle("active", b === btn));
       renderMenuGrid();
+    });
+  });
+
+  // Specialty visual cards + hero food chips filter Menu cleanly
+  function jumpToDishFilter(kw) {
+    const k = String(kw || "").trim().toLowerCase();
+    const matchedCat = state.categories.find((c) => String(c.name || "").toLowerCase().includes(k));
+    if (matchedCat) {
+      state.activeCategory = String(matchedCat.id);
+      state.search = "";
+      const sInp = document.getElementById("menuSearchInput");
+      if (sInp) sInp.value = "";
+      renderCategories();
+      renderMenuGrid();
+    } else {
+      state.activeCategory = "all";
+      state.search = k;
+      const sInp = document.getElementById("menuSearchInput");
+      if (sInp) sInp.value = kw;
+      renderCategories();
+      renderMenuGrid();
+    }
+    document.getElementById("menu")?.scrollIntoView({ behavior: "smooth" });
+  }
+  document.querySelectorAll("[data-jump-cat]").forEach((el) => {
+    el.addEventListener("click", () => jumpToDishFilter(el.dataset.jumpCat));
+  });
+  document.querySelectorAll("[data-filter-q]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
+      jumpToDishFilter(el.dataset.filterQ);
     });
   });
 

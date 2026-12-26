@@ -115,10 +115,19 @@ async function run() {
   assert(fs.existsSync(path.join(ROOT, "public", "track.html")), "public/track.html missing");
   assert(fs.existsSync(path.join(ROOT, "public", "track.js")), "public/track.js missing");
   assert(fs.existsSync(path.join(ROOT, "public", "admin", "dashboard.html")), "public/admin/dashboard.html missing");
+  const indexHtmlSrc = fs.readFileSync(path.join(ROOT, "public", "index.html"), "utf8");
   const menuHtmlSrc = fs.readFileSync(path.join(ROOT, "public", "menu.html"), "utf8");
+  const trackHtmlSrc = fs.readFileSync(path.join(ROOT, "public", "track.html"), "utf8");
+  const cardHtmlSrc = fs.readFileSync(path.join(ROOT, "public", "card.html"), "utf8");
+  const adminLoginHtml = fs.readFileSync(path.join(ROOT, "public", "admin", "index.html"), "utf8");
+  const adminDashHtml = fs.readFileSync(path.join(ROOT, "public", "admin", "dashboard.html"), "utf8");
   const cardJsSrc = fs.readFileSync(path.join(ROOT, "public", "card.js"), "utf8");
+  assert(indexHtmlSrc.includes("mobileMenuBtn") && indexHtmlSrc.includes("hero-photo-strip") && indexHtmlSrc.includes("specialty-grid"), "index.html must include mobile drawer menubar and food photo sections");
   assert(menuHtmlSrc.includes("bottom-nav") && menuHtmlSrc.includes("guestLoginModal"), "menu.html must include Zomato-style bottom nav and guest login modal");
   assert(cardJsSrc.includes("samsungWallet") && cardJsSrc.includes("appleWalletBtn"), "card.js must support Apple, Google and Samsung Wallet buttons");
+  for (const [fname, src] of [["index.html", indexHtmlSrc], ["menu.html", menuHtmlSrc], ["track.html", trackHtmlSrc], ["card.html", cardHtmlSrc], ["admin/index.html", adminLoginHtml], ["admin/dashboard.html", adminDashHtml]]) {
+    assert(src.includes("Powered by") && src.includes("Inspenox"), `${fname} footer must include Powered by Inspenox branding`);
+  }
   assert(!fs.existsSync(path.join(ROOT, "public", "shared")), "shared/ must NOT be copied to public/");
   console.log("   OK (Vercel public/ build output verified)");
 
@@ -744,6 +753,28 @@ async function run() {
           { name: "ready_at", dataTypeID: 25 }, { name: "served_at", dataTypeID: 25 }
         ];
         rows = [["7", "KOT-0010", "1", "preparing", null, "2026-12-26T12:01:00Z", "2026-12-26T12:01:30Z", null, null]];
+      } else if (/FROM menu_items mi[\s\S]*WHERE mi\.id =/i.test(q)) {
+        fields = [
+          { name: "name", dataTypeID: 25 }, { name: "food_type", dataTypeID: 25 },
+          { name: "image_data", dataTypeID: 25 }, { name: "image_thumb", dataTypeID: 25 },
+          { name: "category_name", dataTypeID: 25 }
+        ];
+        rows = [["Chicken Dum Biryani", "non_veg", null, null, "Biryani's"]];
+      } else if (/FROM menu_items WHERE restaurant_id = .* ORDER BY name/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 },
+          { name: "price", dataTypeID: 1700 }, { name: "food_type", dataTypeID: 25 }
+        ];
+        rows = [["101", "Chicken Dum Biryani", "320", "non_veg"]];
+      } else if (/UPDATE loyalty_programs[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "program_name", dataTypeID: 25 }, { name: "stamps_required", dataTypeID: 23 },
+          { name: "reward_type", dataTypeID: 25 }, { name: "reward_item_name", dataTypeID: 25 },
+          { name: "reward_value", dataTypeID: 1700 }, { name: "review_bonus_stamps", dataTypeID: 23 },
+          { name: "referral_bonus_stamps", dataTypeID: 23 }
+        ];
+        rows = [["1", "1", String(params[0] || "Club"), String(params[2] || 5), String(params[3] || "flat_discount"), String(params[4] || "₹250 OFF Total Bill"), String(params[5] || 250), String(params[8] || 2), String(params[9] || 1)]];
       } else if (/FROM loyalty_cards lc[\s\S]*JOIN customers c/i.test(q)) {
         fields = [
           { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
@@ -830,6 +861,56 @@ async function run() {
     assert.strictEqual(applePassData.pass_json.storeCard.headerFields[0].value, "4 / 6");
     assert(Array.isArray(applePassData.pass_json.locations) && applePassData.pass_json.locations.length === 1);
     console.log("   OK (Mandatory phone order gate, guest re-login, multi-round tracker + history, Apple & Samsung Wallet passes verified)");
+
+    console.log("14. Verifying Fallback Food WebP Photos & Admin Custom Loyalty Reward Configuration...");
+    const invRouteHandler = require("../api/inventory");
+    const keyImgRes = await handleCloudflareRequest(invRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/inventory?action=dish-image&key=gen_chicken_dum_biryani&size=thumb"),
+      env: {}
+    });
+    assert.strictEqual(keyImgRes.status, 200);
+    assert.strictEqual(keyImgRes.headers.get("content-type"), "image/webp");
+    const keyBytes = new Uint8Array(await keyImgRes.arrayBuffer());
+    assert(keyBytes.length > 500 && keyBytes[0] === 0x52 && keyBytes[1] === 0x49, "Bank WebP dish photo must stream cleanly");
+
+    const dbFallbackImgRes = await handleCloudflareRequest(invRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/inventory?action=dish-image&id=101&size=thumb"),
+      env: {}
+    });
+    assert.strictEqual(dbFallbackImgRes.status, 200);
+    assert.strictEqual(dbFallbackImgRes.headers.get("content-type"), "image/webp");
+
+    const cfgGetRes = await handleCloudflareRequest(empHandler, {
+      request: new Request("https://ipos.pages.dev/api/employees?action=loyalty-config-get&restaurant_id=1", {
+        headers: { authorization: `Bearer ${adminToken}` }
+      }),
+      env: {}
+    });
+    assert.strictEqual(cfgGetRes.status, 200);
+    const cfgGetData = await cfgGetRes.json();
+    assert(Array.isArray(cfgGetData.menu_items) && cfgGetData.menu_items.length >= 1, "loyalty-config-get must include dish picker list");
+
+    const cfgSaveRes = await handleCloudflareRequest(empHandler, {
+      request: new Request("https://ipos.pages.dev/api/employees?action=loyalty-config-save", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({
+          restaurant_id: 1,
+          program_name: "VIP Biryani Rewards",
+          stamps_required: 5,
+          reward_type: "flat_discount",
+          reward_value: 250,
+          review_bonus_stamps: 2,
+          referral_bonus_stamps: 1
+        })
+      }),
+      env: {}
+    });
+    assert.strictEqual(cfgSaveRes.status, 200);
+    const cfgSaveData = await cfgSaveRes.json();
+    assert.strictEqual(cfgSaveData.program.reward_type, "flat_discount");
+    assert.strictEqual(cfgSaveData.program.reward_item_name, "₹250 OFF Bill");
+    console.log("   OK (Zero-missing dish WebP fallback & Admin custom loyalty reward types verified)");
     } finally {
       for (const [k, v] of Object.entries(prevSamsungEnv)) {
         if (v === undefined) delete process.env[k];

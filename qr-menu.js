@@ -868,6 +868,7 @@
         </div>
         <div style="margin-top:12px;font-size:12.5px;font-weight:700;text-align:center;">
           ${c.rewards_available > 0 ? `🎉 ${c.rewards_available}× ${esc(p.reward_item_name)} Ready to Redeem!` : `${Math.max(0, req - stamps)} more stamp(s) to unlock ${esc(p.reward_item_name)}`}
+          ${p.reward_description ? `<div style="font-size:11.5px;font-weight:500;opacity:0.9;margin-top:4px;">${esc(p.reward_description)}</div>` : ""}
         </div>
       </div>
 

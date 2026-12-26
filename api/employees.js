@@ -143,7 +143,10 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
                lc.last_reminded_at,
                COALESCE(lc.reminder_count, 0) AS reminder_count,
                COALESCE(lp.stamps_required, 6) AS stamps_required,
+               COALESCE(lp.reward_type, 'free_item') AS reward_type,
                COALESCE(lp.reward_item_name, 'Free Signature Biryani') AS reward_item_name,
+               COALESCE(lp.reward_value, 0) AS reward_value,
+               lp.reward_description,
                COALESCE(lp.lapse_reminder_days, ${lapseDays}) AS lapse_reminder_days,
                CASE
                  WHEN COALESCE(lc.last_visit_at, c.last_visit_at) IS NOT NULL
@@ -197,7 +200,10 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
                COALESCE(lc.rewards_available, 0) AS rewards_available,
                COALESCE(lc.lifetime_stamps, 0) AS lifetime_stamps,
                COALESCE(lp.stamps_required, 6) AS stamps_required,
-               COALESCE(lp.reward_item_name, 'Free Signature Biryani') AS reward_item_name
+               COALESCE(lp.reward_type, 'free_item') AS reward_type,
+               COALESCE(lp.reward_item_name, 'Free Signature Biryani') AS reward_item_name,
+               COALESCE(lp.reward_value, 0) AS reward_value,
+               lp.reward_description
         FROM customers c
         LEFT JOIN loyalty_cards lc ON lc.customer_id = c.id AND lc.restaurant_id = c.restaurant_id
         LEFT JOIN loyalty_programs lp ON lp.restaurant_id = c.restaurant_id
@@ -263,8 +269,11 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
 
     if (action === "loyalty-config-get") {
       const targetRest = isSuper ? (toSafeInt(req.query.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
-      const program = await getOrCreateLoyaltyProgram(sql, targetRest);
-      return res.status(200).json({ success: true, program });
+      const [program, menuItems] = await Promise.all([
+        getOrCreateLoyaltyProgram(sql, targetRest),
+        sql`SELECT id, name, price, food_type FROM menu_items WHERE restaurant_id = ${targetRest} AND is_active = true ORDER BY name ASC LIMIT 300`.catch(() => [])
+      ]);
+      return res.status(200).json({ success: true, program, menu_items: menuItems });
     }
 
     if (action === "loyalty-config-save") {
@@ -273,12 +282,33 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
       const targetRest = isSuper ? (toSafeInt(b.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
       if (!(await canAccessRestaurant(sql, user, targetRest))) return res.status(403).json({ error: "Access denied" });
       await getOrCreateLoyaltyProgram(sql, targetRest);
+
+      const allowedTypes = new Set(["free_item", "flat_discount", "percent_discount", "custom_gift"]);
+      const rType = allowedTypes.has(String(b.reward_type || "")) ? String(b.reward_type) : "free_item";
+      const rVal = Math.max(0, toSafeNum(b.reward_value, 0));
+      const rMenuId = toSafeInt(b.reward_menu_item_id);
+      const rDesc = b.reward_description ? String(b.reward_description).trim().slice(0, 300) : null;
+      const revBonus = Math.max(0, Math.min(5, b.review_bonus_stamps !== undefined ? toSafeInt(b.review_bonus_stamps, 1) : 1));
+      const refBonus = Math.max(0, Math.min(5, b.referral_bonus_stamps !== undefined ? toSafeInt(b.referral_bonus_stamps, 1) : 1));
+      let rName = String(b.reward_item_name || "").trim();
+      if (!rName) {
+        if (rType === "flat_discount" && rVal > 0) rName = `₹${rVal} OFF Bill`;
+        else if (rType === "percent_discount" && rVal > 0) rName = `${rVal}% OFF Total Bill`;
+        else rName = "Free Signature Biryani";
+      }
+
       const updated = await sql`
         UPDATE loyalty_programs
         SET program_name = ${String(b.program_name || "Royal Biryani Club").trim()},
             card_title = ${String(b.card_title || "Loyalty Card").trim()},
             stamps_required = ${Math.max(1, Math.min(20, toSafeInt(b.stamps_required, 6)))},
-            reward_item_name = ${String(b.reward_item_name || "Free Signature Biryani").trim()},
+            reward_type = ${rType},
+            reward_item_name = ${rName},
+            reward_value = ${rVal},
+            reward_menu_item_id = ${rMenuId},
+            reward_description = ${rDesc},
+            review_bonus_stamps = ${revBonus},
+            referral_bonus_stamps = ${refBonus},
             min_bill_amount = ${Math.max(0, toSafeNum(b.min_bill_amount, 0))},
             visit_cadence_days = ${Math.max(1, toSafeInt(b.visit_cadence_days, 14))},
             lapse_reminder_days = ${Math.max(1, toSafeInt(b.lapse_reminder_days, 21))},
@@ -293,7 +323,7 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
         WHERE restaurant_id = ${targetRest}
         RETURNING *
       `;
-      return res.status(200).json({ success: true, program: updated[0], message: "Loyalty rules saved!" });
+      return res.status(200).json({ success: true, program: updated[0], message: "Loyalty program & reward rules saved!" });
     }
 
     if (action === "loyalty-stamp") {

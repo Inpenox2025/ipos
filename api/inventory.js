@@ -7,26 +7,46 @@ const { withRequestMonitor } = require("../shared/securityMonitor");
 const { MODULE_AUDIT_TABLES, ensureAuditColumnsForTables } = require("../shared/auditTrail");
 const { safeEmitNotification } = require("../shared/notificationCenter");
 const { syncPdfMenuCatalog } = require("../shared/pdfCatalogSync");
+const { DISH_IMAGE_BANK, getDishImagePayload } = require("../shared/seedDishImages");
 
 module.exports = withRequestMonitor("inventory", async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(200).end();
   const action = String(req.query.action || req.body?.action || "items-list").toLowerCase();
 
-  // PUBLIC IMAGE STREAMING FROM DB (Compressed Lossless-Quality Images)
+  // PUBLIC IMAGE STREAMING FROM DB + STUDIO WEBP FALLBACK
   if (action === "dish-image") {
-    const id = toSafeInt(req.query.id);
     const size = String(req.query.size || "full").toLowerCase();
+    const key = String(req.query.key || "").trim();
+    if (key && DISH_IMAGE_BANK[key]) {
+      const bankEntry = DISH_IMAGE_BANK[key];
+      const rawUrl = size === "thumb" && bankEntry.thumbDataUrl ? bankEntry.thumbDataUrl : bankEntry.fullDataUrl;
+      const parsed = parseStoredDataUrlForDownload(rawUrl, "image");
+      if (parsed) {
+        applyNoIndexSecurityHeaders(res, `dish-${key}`, parsed.mime, false);
+        res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=2592000");
+        res.setHeader("ETag", `"dish-key-${key}-${size}-${parsed.buffer.length}"`);
+        return res.status(200).send(parsed.buffer);
+      }
+    }
+
+    const id = toSafeInt(req.query.id);
     if (!id) return res.status(400).json({ error: "Invalid dish id" });
     try {
       const sql = getSQL();
       const rows = await sql`
-        SELECT name, image_data, image_thumb
-        FROM menu_items
-        WHERE id = ${id} AND is_active = true
+        SELECT mi.name, mi.food_type, mi.image_data, mi.image_thumb, dc.name AS category_name
+        FROM menu_items mi
+        LEFT JOIN dish_categories dc ON mi.category_id = dc.id
+        WHERE mi.id = ${id} AND mi.is_active = true
         LIMIT 1
       `;
       if (!rows.length) return res.status(404).end();
-      const rawUrl = size === "thumb" && rows[0].image_thumb ? rows[0].image_thumb : rows[0].image_data;
+      const row = rows[0];
+      let rawUrl = size === "thumb" && row.image_thumb ? row.image_thumb : row.image_data;
+      if (!rawUrl) {
+        const fallback = getDishImagePayload(row.category_name, row.name, row.food_type);
+        rawUrl = size === "thumb" && fallback.thumbDataUrl ? fallback.thumbDataUrl : fallback.fullDataUrl;
+      }
       if (!rawUrl) return res.status(404).end();
       const parsed = parseStoredDataUrlForDownload(rawUrl, "image");
       if (!parsed) return res.status(404).end();
@@ -156,8 +176,8 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
         `;
         const mapped = items.map((it) => ({
           ...it,
-          image_url: it.has_image ? `/api/inventory?action=dish-image&id=${it.id}&size=thumb` : null,
-          full_image_url: it.has_image ? `/api/inventory?action=dish-image&id=${it.id}&size=full` : null
+          image_url: `/api/inventory?action=dish-image&id=${it.id}&size=thumb`,
+          full_image_url: `/api/inventory?action=dish-image&id=${it.id}&size=full`
         }));
         return res.status(200).json({ success: true, items: mapped });
       }
@@ -200,8 +220,8 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
 
       const mapped = items.map((it) => ({
         ...it,
-        image_url: it.has_image ? `/api/inventory?action=dish-image&id=${it.id}&size=thumb` : null,
-        full_image_url: it.has_image ? `/api/inventory?action=dish-image&id=${it.id}&size=full` : null
+        image_url: `/api/inventory?action=dish-image&id=${it.id}&size=thumb`,
+        full_image_url: `/api/inventory?action=dish-image&id=${it.id}&size=full`
       }));
       return res.status(200).json({
         success: true,

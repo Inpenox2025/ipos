@@ -206,6 +206,7 @@
           ${c.rewards_available > 0
             ? `🎉 YOU UNLOCKED ${c.rewards_available}× ${esc(p.reward_item_name).toUpperCase()}! Show card at billing.`
             : `🔥 ${c.stamps_count}/${reqStamps} Stamps — Only ${remaining} more visit${remaining === 1 ? "" : "s"} for a ${esc(p.reward_item_name)}!`}
+          ${p.reward_description ? `<div style="font-size:11.5px;font-weight:500;opacity:0.9;margin-top:4px;">${esc(p.reward_description)}</div>` : ""}
         </div>
       </div>
 

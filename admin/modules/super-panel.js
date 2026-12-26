@@ -540,13 +540,22 @@ async function renderSystemControlsUI(sub) {
         <label style="font-size:13px;"><input type="checkbox" id="scQrEn" ${s.qr_self_order_enabled !== false ? "checked" : ""}> Enable QR Self-Ordering</label>
         <label style="font-size:13px;"><input type="checkbox" id="scBkEn" ${s.online_booking_enabled !== false ? "checked" : ""}> Enable Online Table Booking</label>
       </div>
-      <div style="grid-column:1 / -1;display:flex;gap:10px;margin-top:6px;">
+      <div style="grid-column:1 / -1;display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;">
         <button type="submit" class="btn btn-primary">💾 Save Controls</button>
         <button type="button" class="btn btn-secondary" id="connectThermalBtn">🖨️ Connect USB/Serial Thermal Printer</button>
+        <button type="button" class="btn btn-warning" id="scOpenLoyaltyBtn">🎁 Loyalty Stamps &amp; Reward</button>
       </div>
     </form>
   `;
   document.getElementById("connectThermalBtn").onclick = () => window.ThermalPrinter.connectSerial();
+  document.getElementById("scOpenLoyaltyBtn").onclick = () => {
+    if (typeof window.openLoyaltyConfigModal === "function") {
+      window.openLoyaltyConfigModal(restId);
+    } else {
+      window.location.hash = "hr_customers";
+      showToast("Open Customer Directory -> Reward & Stamps Rules", "info");
+    }
+  };
   document.getElementById("sysCtrlForm").onsubmit = async (e) => {
     e.preventDefault();
     const r = await fetch(`${API_BASE}/super?action=system-settings-save`, {

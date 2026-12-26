@@ -22,6 +22,169 @@ window.renderStaffModule = async function (tabKey, container) {
 
 window.registerModuleRoute(["hr_staff", "hr_customers", "acc_expenses"], window.renderStaffModule);
 
+async function openLoyaltyConfigModal(restOverride, onSavedCb) {
+  const eff = window.getEffectiveRestaurantId ? window.getEffectiveRestaurantId() : 1;
+  const useRest = parseInt(restOverride, 10) || (eff === "all" ? 1 : eff) || 1;
+  const r = await fetch(`${API_BASE}/employees?action=loyalty-config-get&restaurant_id=${useRest}`, { headers: authHeaders() });
+  const cfgData = await r.json();
+  const p = cfgData.program || {};
+  const menuItems = cfgData.menu_items || [];
+  const curType = p.reward_type || "free_item";
+
+  const ov = document.createElement("div");
+  ov.className = "modal-overlay";
+  ov.innerHTML = `
+    <div class="modal-box" style="max-width:640px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3>🎁 Configure Loyalty Card Stamps &amp; Completion Reward</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <div id="lcLivePreview" style="padding:10px 14px;border-radius:12px;margin-bottom:14px;background:linear-gradient(135deg,#7f1d1d,#b45309);color:#fff;font-size:13px;font-weight:700;">
+        🔥 Complete <span id="lcPrevStamps">${p.stamps_required || 6}</span> Stamps → Unlock <span id="lcPrevReward">${esc(p.reward_item_name || "Free Signature Biryani")}</span>!
+      </div>
+      <form id="lcCfgForm">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label">Loyalty Club Name</label>
+            <input id="lcName" class="form-input" value="${esc(p.program_name || "Royal Biryani Club")}">
+          </div>
+          <div class="form-group">
+            <label class="form-label">Stamps Needed to Unlock Reward *</label>
+            <input type="number" min="2" max="20" id="lcStamps" class="form-input" value="${p.stamps_required || 6}" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label">What to Give After Completing Stamps *</label>
+            <select id="lcRewardType" class="form-select">
+              <option value="free_item" ${curType === "free_item" ? "selected" : ""}>🍲 Free Menu Dish / Item</option>
+              <option value="flat_discount" ${curType === "flat_discount" ? "selected" : ""}>💵 Flat ₹ Discount on Next Bill</option>
+              <option value="percent_discount" ${curType === "percent_discount" ? "selected" : ""}>💯 Percentage % Discount on Bill</option>
+              <option value="custom_gift" ${curType === "custom_gift" ? "selected" : ""}>🎁 Custom Complimentary Treat</option>
+            </select>
+          </div>
+          <div class="form-group" id="lcDishPickWrap" style="${curType === "free_item" ? "" : "display:none;"}">
+            <label class="form-label">Pick Menu Dish (Optional Quick Fill)</label>
+            <select id="lcDishPick" class="form-select">
+              <option value="">-- Custom / Keep Typed Name --</option>
+              ${menuItems.map((m) => `<option value="${m.id}" data-name="${esc(m.name)}" data-price="${Number(m.price || 0)}" ${Number(p.reward_menu_item_id) === Number(m.id) ? "selected" : ""}>${esc(m.name)} (₹${Number(m.price || 0).toFixed(0)})</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group" id="lcRewardValWrap" style="${curType === "flat_discount" || curType === "percent_discount" ? "" : "display:none;"}">
+            <label class="form-label" id="lcRewardValLabel">${curType === "percent_discount" ? "Discount Percentage (%)" : "Discount Value (₹)"}</label>
+            <input type="number" step="0.5" min="0" id="lcRewardVal" class="form-input" value="${Number(p.reward_value || 0)}">
+          </div>
+          <div class="form-group" style="grid-column:1 / -1;">
+            <label class="form-label">Customer-Facing Reward Title *</label>
+            <input id="lcReward" class="form-input" required value="${esc(p.reward_item_name || "Free Signature Biryani")}" placeholder="e.g. Free Chicken Dum Biryani / ₹200 OFF Bill / 20% OFF">
+          </div>
+          <div class="form-group" style="grid-column:1 / -1;">
+            <label class="form-label">Reward Terms / Description (Shown on Card)</label>
+            <input id="lcRewardDesc" class="form-input" value="${esc(p.reward_description || "")}" placeholder="e.g. Valid on dine-in orders above ₹400">
+          </div>
+          <div class="form-group"><label class="form-label">Min Bill for +1 Stamp (₹)</label><input type="number" min="0" id="lcMinBill" class="form-input" value="${p.min_bill_amount ?? 0}"></div>
+          <div class="form-group"><label class="form-label">Google Review Bonus Stamps</label><input type="number" min="0" max="5" id="lcRevBonus" class="form-input" value="${p.review_bonus_stamps ?? 1}"></div>
+          <div class="form-group"><label class="form-label">Friend Referral Bonus Stamps</label><input type="number" min="0" max="5" id="lcRefBonus" class="form-input" value="${p.referral_bonus_stamps ?? 1}"></div>
+          <div class="form-group"><label class="form-label">Normal Visit Cycle / Reminder (Days)</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <input type="number" min="1" id="lcCadence" class="form-input" value="${p.visit_cadence_days || 14}" title="Repeat Visit Days">
+              <input type="number" min="1" id="lcLapse" class="form-input" value="${p.lapse_reminder_days || 21}" title="Overdue Alert Days">
+            </div>
+          </div>
+          <div class="form-group"><label class="form-label">Restaurant Latitude</label><input id="lcLat" class="form-input" value="${p.latitude ?? 16.8364}"></div>
+          <div class="form-group"><label class="form-label">Restaurant Longitude</label><input id="lcLng" class="form-input" value="${p.longitude ?? 82.0258}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Google Review URL (for Review Bonus)</label><input id="lcReviewUrl" class="form-input" value="${esc(p.google_review_url || "")}"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary closeM">Cancel</button>
+          <button type="submit" class="btn btn-primary">💾 Save Loyalty Reward &amp; Rules</button>
+        </div>
+      </form>
+    </div>
+  `;
+  document.body.appendChild(ov);
+  ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+
+  const typeSel = ov.querySelector("#lcRewardType");
+  const dishWrap = ov.querySelector("#lcDishPickWrap");
+  const dishSel = ov.querySelector("#lcDishPick");
+  const valWrap = ov.querySelector("#lcRewardValWrap");
+  const valLbl = ov.querySelector("#lcRewardValLabel");
+  const valInp = ov.querySelector("#lcRewardVal");
+  const titleInp = ov.querySelector("#lcReward");
+  const stampsInp = ov.querySelector("#lcStamps");
+
+  function updatePreview() {
+    ov.querySelector("#lcPrevStamps").textContent = stampsInp.value || "6";
+    ov.querySelector("#lcPrevReward").textContent = titleInp.value.trim() || "Free Reward";
+  }
+  stampsInp.addEventListener("input", updatePreview);
+  titleInp.addEventListener("input", updatePreview);
+
+  typeSel.onchange = () => {
+    const t = typeSel.value;
+    dishWrap.style.display = t === "free_item" ? "" : "none";
+    valWrap.style.display = t === "flat_discount" || t === "percent_discount" ? "" : "none";
+    if (t === "flat_discount") {
+      valLbl.textContent = "Discount Amount (₹ OFF Bill)";
+      if (!Number(valInp.value)) valInp.value = "200";
+      titleInp.value = `₹${valInp.value || 200} OFF Total Bill`;
+    } else if (t === "percent_discount") {
+      valLbl.textContent = "Discount Percentage (% OFF Bill)";
+      if (!Number(valInp.value) || Number(valInp.value) > 100) valInp.value = "20";
+      titleInp.value = `${valInp.value || 20}% OFF Total Bill`;
+    }
+    updatePreview();
+  };
+
+  valInp.oninput = () => {
+    const t = typeSel.value;
+    const v = Number(valInp.value || 0);
+    if (t === "flat_discount" && v > 0) titleInp.value = `₹${v} OFF Total Bill`;
+    if (t === "percent_discount" && v > 0) titleInp.value = `${Math.min(100, v)}% OFF Total Bill`;
+    updatePreview();
+  };
+
+  dishSel.onchange = () => {
+    const opt = dishSel.options[dishSel.selectedIndex];
+    const dName = opt?.dataset?.name;
+    const dPrice = opt?.dataset?.price;
+    if (dName) {
+      titleInp.value = dName.toLowerCase().startsWith("free") ? dName : `Free ${dName}`;
+      if (dPrice) valInp.value = dPrice;
+      updatePreview();
+    }
+  };
+
+  ov.querySelector("#lcCfgForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const sRes = await fetch(`${API_BASE}/employees?action=loyalty-config-save`, {
+      method: "POST", headers: authHeaders(),
+      body: JSON.stringify({
+        restaurant_id: useRest,
+        program_name: ov.querySelector("#lcName").value.trim(),
+        stamps_required: stampsInp.value,
+        reward_type: typeSel.value,
+        reward_menu_item_id: typeSel.value === "free_item" ? (dishSel.value || null) : null,
+        reward_value: valInp.value || 0,
+        reward_item_name: titleInp.value.trim(),
+        reward_description: ov.querySelector("#lcRewardDesc").value.trim(),
+        min_bill_amount: ov.querySelector("#lcMinBill").value,
+        review_bonus_stamps: ov.querySelector("#lcRevBonus").value,
+        referral_bonus_stamps: ov.querySelector("#lcRefBonus").value,
+        visit_cadence_days: ov.querySelector("#lcCadence").value,
+        lapse_reminder_days: ov.querySelector("#lcLapse").value,
+        latitude: ov.querySelector("#lcLat").value,
+        longitude: ov.querySelector("#lcLng").value,
+        google_review_url: ov.querySelector("#lcReviewUrl").value.trim()
+      })
+    });
+    const sd = await sRes.json();
+    showToast(sd.message || sd.error, sd.success ? "success" : "error");
+    ov.remove();
+    if (typeof onSavedCb === "function") onSavedCb();
+  };
+}
+window.openLoyaltyConfigModal = openLoyaltyConfigModal;
+
 async function renderStaffListUI(sub) {
   const effRest = window.getEffectiveRestaurantId();
   const targetRest = effRest === "all" ? 1 : effRest;
@@ -93,10 +256,14 @@ async function renderCustomersUI(sub) {
         <p style="font-size:12.5px;color:var(--text3);">Save full guest profiles, track 6-stamp Free Biryani rewards, Google review/referral bonuses &amp; 3-week visit reminders.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-secondary btn-sm" id="loyaltyCfgBtn">⚙️ Loyalty Rules</button>
+        <button class="btn btn-secondary btn-sm" id="loyaltyCfgBtn">🎁 Reward &amp; Stamps Rules</button>
         <button class="btn btn-warning btn-sm" id="runLapseRemBtn">🔔 Send Overdue Reminders</button>
         <button class="btn btn-primary btn-sm" id="addCustBtn">+ Add Guest</button>
       </div>
+    </div>
+
+    <div id="loyaltyProgramBanner" class="card" style="padding:12px 16px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:linear-gradient(135deg,rgba(153,27,27,0.14),rgba(245,158,11,0.12));border-color:rgba(245,158,11,0.38);">
+      <div style="font-size:13px;">Loading active loyalty reward settings...</div>
     </div>
 
     <div class="stats-grid" id="custStatsGrid">Loading...</div>
@@ -129,6 +296,32 @@ async function renderCustomersUI(sub) {
     lastCustomers = d.customers || [];
     lastProgram = d.program || {};
     const sm = d.summary || {};
+
+    const rewardTypeMap = {
+      free_item: "🍲 Free Dish",
+      flat_discount: "💵 Flat ₹ Discount",
+      percent_discount: "💯 % Bill Discount",
+      custom_gift: "🎁 Custom Treat"
+    };
+    const rTypeLbl = rewardTypeMap[lastProgram.reward_type || "free_item"] || "🎁 Loyalty Reward";
+    const bannerEl = document.getElementById("loyaltyProgramBanner");
+    if (bannerEl) {
+      bannerEl.innerHTML = `
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--warning);text-transform:uppercase;">
+            ${esc(lastProgram.program_name || "Royal Biryani Club")} • ${rTypeLbl}
+          </div>
+          <div style="font-size:14.5px;font-weight:700;margin-top:2px;">
+            Complete <strong>${lastProgram.stamps_required || 6} Stamps</strong> → Earn <strong>${esc(lastProgram.reward_item_name || "Free Signature Biryani")}</strong>
+          </div>
+          <div style="font-size:11.5px;color:var(--text3);margin-top:2px;">
+            Review Bonus: +${lastProgram.review_bonus_stamps ?? 1} Stamp · Referral Bonus: +${lastProgram.referral_bonus_stamps ?? 1} Stamp · Min Bill: ₹${lastProgram.min_bill_amount ?? 0}
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="loyaltyCfgBannerBtn">✏️ Change Reward / Stamps</button>
+      `;
+      document.getElementById("loyaltyCfgBannerBtn")?.addEventListener("click", () => openLoyaltyConfigModal(targetRest, load));
+    }
 
     document.getElementById("custStatsGrid").innerHTML = `
       <div class="stat-card"><div class="stat-icon">👥</div><div><div class="stat-value">${sm.total_customers || 0}</div><div class="stat-label">Saved Guests</div></div></div>
@@ -275,64 +468,8 @@ async function renderCustomersUI(sub) {
     };
   }
 
-  async function openLoyaltyConfigModal() {
-    const r = await fetch(`${API_BASE}/employees?action=loyalty-config-get&restaurant_id=${targetRest}`, { headers: authHeaders() });
-    const p = (await r.json()).program || lastProgram || {};
-    const ov = document.createElement("div");
-    ov.className = "modal-overlay";
-    ov.innerHTML = `
-      <div class="modal-box" style="max-width:580px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-          <h3>⚙️ Loyalty Card Program Settings</h3>
-          <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
-        </div>
-        <form id="lcCfgForm">
-          <div class="form-grid">
-            <div class="form-group"><label class="form-label">Program Name</label><input id="lcName" class="form-input" value="${esc(p.program_name || "Royal Biryani Club")}"></div>
-            <div class="form-group"><label class="form-label">Reward Item Name</label><input id="lcReward" class="form-input" value="${esc(p.reward_item_name || "Free Signature Biryani")}"></div>
-            <div class="form-group"><label class="form-label">Stamps Needed for Free Reward</label><input type="number" min="2" max="20" id="lcStamps" class="form-input" value="${p.stamps_required || 6}"></div>
-            <div class="form-group"><label class="form-label">Min Bill for Stamp (₹)</label><input type="number" min="0" id="lcMinBill" class="form-input" value="${p.min_bill_amount ?? 0}"></div>
-            <div class="form-group"><label class="form-label">Normal Repeat Visit (Days)</label><input type="number" min="1" id="lcCadence" class="form-input" value="${p.visit_cadence_days || 14}"></div>
-            <div class="form-group"><label class="form-label">Overdue Reminder After (Days)</label><input type="number" min="1" id="lcLapse" class="form-input" value="${p.lapse_reminder_days || 21}"></div>
-            <div class="form-group"><label class="form-label">Restaurant Latitude (Pass-By Alert)</label><input id="lcLat" class="form-input" value="${p.latitude ?? 16.8364}"></div>
-            <div class="form-group"><label class="form-label">Restaurant Longitude</label><input id="lcLng" class="form-input" value="${p.longitude ?? 82.0258}"></div>
-          </div>
-          <div class="form-group"><label class="form-label">Google Review Link (for +1 Free Stamp perk)</label><input id="lcReviewUrl" class="form-input" value="${esc(p.google_review_url || "")}"></div>
-          <div class="modal-footer">
-            <button type="button" class="btn btn-secondary closeM">Cancel</button>
-            <button type="submit" class="btn btn-primary">💾 Save Loyalty Rules</button>
-          </div>
-        </form>
-      </div>
-    `;
-    document.body.appendChild(ov);
-    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
-    ov.querySelector("#lcCfgForm").onsubmit = async (e) => {
-      e.preventDefault();
-      const sRes = await fetch(`${API_BASE}/employees?action=loyalty-config-save`, {
-        method: "POST", headers: authHeaders(),
-        body: JSON.stringify({
-          restaurant_id: targetRest,
-          program_name: ov.querySelector("#lcName").value.trim(),
-          reward_item_name: ov.querySelector("#lcReward").value.trim(),
-          stamps_required: ov.querySelector("#lcStamps").value,
-          min_bill_amount: ov.querySelector("#lcMinBill").value,
-          visit_cadence_days: ov.querySelector("#lcCadence").value,
-          lapse_reminder_days: ov.querySelector("#lcLapse").value,
-          latitude: ov.querySelector("#lcLat").value,
-          longitude: ov.querySelector("#lcLng").value,
-          google_review_url: ov.querySelector("#lcReviewUrl").value.trim()
-        })
-      });
-      const sd = await sRes.json();
-      showToast(sd.message || sd.error, sd.success ? "success" : "error");
-      ov.remove();
-      load();
-    };
-  }
-
   on("addCustBtn", "click", () => openCustomerModal(null));
-  on("loyaltyCfgBtn", "click", openLoyaltyConfigModal);
+  on("loyaltyCfgBtn", "click", () => openLoyaltyConfigModal(targetRest, load));
   on("runLapseRemBtn", "click", async () => {
     const res = await fetch(`${API_BASE}/employees?action=loyalty-run-lapsed-reminders`, {
       method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest })

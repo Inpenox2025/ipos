@@ -432,4 +432,12 @@ body.sidebar-collapsed .main-content { margin-left: 0; }
   .notif-drawer { position: fixed; top: 64px; left: 10px; right: 10px; width: auto; }
 }
 
+.admin-footer {
+  padding: 12px 20px 18px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+  font-size: 12px;
+  color: var(--text3);
+}
+.admin-footer strong { color: var(--warning); }
 @media print { .no-print, .sidebar, .topbar { display: none !important; } .main-content { margin-left: 0 !important; } }

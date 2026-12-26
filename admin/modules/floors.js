@@ -420,6 +420,7 @@ async function renderTableQrPrintUI(sub) {
                 ${cfg.showFloor ? `<div class="flr">${esc(t.floor_name || "")}</div>` : ""}
                 <div class="svg-wrap">${window.generateQRCodeSVG(url, isThermal ? Math.min(cfg.qrSize, cfg.paper === "thermal_58" ? 130 : 170) : cfg.qrSize)}</div>
                 <div class="cta">${esc(cfg.footerText)}</div>
+                <div style="font-size:9px;color:#64748b;margin-top:3px;">Powered by Inspenox</div>
               </div>
             `;
           }).join("")}

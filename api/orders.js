@@ -284,8 +284,8 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
 
       const mappedItems = items.map((it) => ({
         ...it,
-        image_url: it.has_image ? `/api/inventory?action=dish-image&id=${it.id}&size=thumb` : null,
-        full_image_url: it.has_image ? `/api/inventory?action=dish-image&id=${it.id}&size=full` : null
+        image_url: `/api/inventory?action=dish-image&id=${it.id}&size=thumb`,
+        full_image_url: `/api/inventory?action=dish-image&id=${it.id}&size=full`
       }));
 
       return res.status(200).json({

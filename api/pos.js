@@ -376,24 +376,30 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
           LIMIT 1
         `;
         if (refRows.length && !finalCard.referred_by_card_id) {
+          const prog = await getOrCreateLoyaltyProgram(sql, restId);
+          const refBonus = prog.referral_bonus_stamps !== undefined && prog.referral_bonus_stamps !== null
+            ? Math.max(0, toSafeInt(prog.referral_bonus_stamps, 1))
+            : 1;
           const referrer = refRows[0];
           await sql`UPDATE loyalty_cards SET referred_by_card_id = ${referrer.id} WHERE id = ${finalCard.id}`;
-          await applyStampsToCard(sql, {
-            restaurantId: restId,
-            cardId: referrer.id,
-            stampsDelta: 1,
-            txType: "referral_bonus",
-            notes: `Friend ${name} joined via your invite — +1 Free Stamp!`
-          });
-          const friendStamp = await applyStampsToCard(sql, {
-            restaurantId: restId,
-            cardId: finalCard.id,
-            stampsDelta: 1,
-            txType: "friend_welcome_bonus",
-            notes: `Welcome bonus via friend referral (${referrer.referral_code}) — +1 Free Stamp!`
-          });
-          finalCard = friendStamp.card;
-          referralApplied = true;
+          if (refBonus > 0) {
+            await applyStampsToCard(sql, {
+              restaurantId: restId,
+              cardId: referrer.id,
+              stampsDelta: refBonus,
+              txType: "referral_bonus",
+              notes: `Friend ${name} joined via your invite — +${refBonus} Free Stamp(s)!`
+            });
+            const friendStamp = await applyStampsToCard(sql, {
+              restaurantId: restId,
+              cardId: finalCard.id,
+              stampsDelta: refBonus,
+              txType: "friend_welcome_bonus",
+              notes: `Welcome bonus via friend referral (${referrer.referral_code}) — +${refBonus} Free Stamp(s)!`
+            });
+            finalCard = friendStamp.card;
+            referralApplied = true;
+          }
         }
       }
 
@@ -427,21 +433,27 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
       if (c.review_submitted) {
         return res.status(400).json({ error: "Google Review bonus stamp has already been claimed on this card." });
       }
+      const prog = await getOrCreateLoyaltyProgram(sql, c.restaurant_id);
+      const revBonus = prog.review_bonus_stamps !== undefined && prog.review_bonus_stamps !== null
+        ? Math.max(0, toSafeInt(prog.review_bonus_stamps, 1))
+        : 1;
       await sql`
         UPDATE loyalty_cards SET review_submitted = true, review_rewarded_at = NOW() WHERE id = ${c.id}
       `;
-      const resStamp = await applyStampsToCard(sql, {
-        restaurantId: c.restaurant_id,
-        cardId: c.id,
-        stampsDelta: 1,
-        txType: "google_review_bonus",
-        notes: "Google Review shared — +1 Free Stamp!"
-      });
+      const resStamp = revBonus > 0
+        ? await applyStampsToCard(sql, {
+            restaurantId: c.restaurant_id,
+            cardId: c.id,
+            stampsDelta: revBonus,
+            txType: "google_review_bonus",
+            notes: `Google Review shared — +${revBonus} Free Stamp(s)!`
+          })
+        : { card: c };
       return res.status(200).json({
         success: true,
         stamps_count: resStamp.card.stamps_count,
         rewards_available: resStamp.card.rewards_available,
-        message: "Thank you for reviewing us on Google! +1 Free Stamp added to your card."
+        message: `Thank you for reviewing us on Google! +${revBonus} Free Stamp(s) added to your card.`
       });
     }
 

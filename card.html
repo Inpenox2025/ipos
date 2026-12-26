@@ -106,17 +106,24 @@
 <body>
   <div class="shell">
     <div class="topbar">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <a href="/" class="nav-btn">🏠 Restaurant</a>
         <a href="/menu.html" class="nav-btn">🍲 Menu</a>
         <a href="/track.html" class="nav-btn">📦 Track Orders</a>
       </div>
-      <button type="button" id="cardThemeBtn" class="nav-btn">☀️</button>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span style="font-size:10.5px;font-weight:800;color:var(--gold);">by Inspenox</span>
+        <button type="button" id="cardThemeBtn" class="nav-btn">☀️</button>
+      </div>
     </div>
 
     <div id="cardRoot">
       <div class="panel" style="text-align:center;padding:30px;">Loading your loyalty card...</div>
     </div>
+
+    <footer style="text-align:center;padding:14px 8px;border-top:1px solid var(--border);font-size:12px;color:var(--text3);">
+      ⚡ Powered by <strong style="color:var(--gold);">Inspenox</strong> • Apple, Google &amp; Samsung Wallet Loyalty
+    </footer>
   </div>
   <script src="/card.js?v=20261226_v2"></script>
 </body>

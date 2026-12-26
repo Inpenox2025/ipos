@@ -309,6 +309,8 @@ function openSettleBillModal(order, onSettled) {
         if (!ov.querySelector("#sbCust").value.trim()) ov.querySelector("#sbCust").value = c.name || "";
         if (!ov.querySelector("#sbEmail").value.trim() && c.email) ov.querySelector("#sbEmail").value = c.email;
         const req = c.stamps_required || 6;
+        const rVal = Number(c.reward_value || 0);
+        const rType = String(c.reward_type || "free_item");
         box.style.display = "block";
         box.innerHTML = `
           <div>💳 Returning Member <strong>${esc(c.name)}</strong> (${esc(c.card_code || "New Card")}) — <strong>${c.stamps_count || 0}/${req} Stamps</strong></div>
@@ -316,8 +318,20 @@ function openSettleBillModal(order, onSettled) {
             ? `<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:700;color:var(--success);cursor:pointer;">
                  <input type="checkbox" id="sbRedeemChk"> 🎁 Redeem 1× ${esc(c.reward_item_name || "Free Signature Biryani")} (${c.rewards_available} available!)
                </label>`
-            : `<div style="font-size:11.5px;color:var(--text3);margin-top:2px;">Paying this bill automatically adds +1 stamp!</div>`}
+            : `<div style="font-size:11.5px;color:var(--text3);margin-top:2px;">Paying this bill automatically adds +1 stamp toward <strong>${esc(c.reward_item_name || "Free Reward")}</strong>!</div>`}
         `;
+        const chk = ov.querySelector("#sbRedeemChk");
+        if (chk) {
+          chk.onchange = () => {
+            if (chk.checked && rVal > 0 && (rType === "flat_discount" || rType === "percent_discount")) {
+              ov.querySelector("#sbDiscType").value = rType === "percent_discount" ? "percent" : "flat";
+              ov.querySelector("#sbDiscVal").value = rVal;
+            } else if (!chk.checked && (rType === "flat_discount" || rType === "percent_discount")) {
+              ov.querySelector("#sbDiscVal").value = 0;
+            }
+            recompute();
+          };
+        }
       } else {
         box.style.display = "block";
         box.innerHTML = `✨ New Guest — Settling this bill creates their <strong>Apple/Google Wallet Loyalty Pass</strong> &amp; grants Stamp #1!`;
