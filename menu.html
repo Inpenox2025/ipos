@@ -44,14 +44,13 @@
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; }
+    html, body { max-width: 100%; overflow-x: hidden; scroll-behavior: smooth; }
     body {
       font-family: 'Inter', system-ui, sans-serif;
       background: var(--bg);
       color: var(--text1);
       padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
       transition: background-color 0.25s ease, color 0.25s ease;
-      overflow-x: hidden;
     }
 
     .top-bar {
@@ -116,8 +115,8 @@
     }
     .theme-btn:hover { border-color: var(--gold); transform: rotate(10deg) scale(1.04); }
 
-    .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; }
-    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .wrap { max-width: 1080px; width: 100%; margin: 0 auto; padding: 16px; min-width: 0; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; max-width: 100%; }
     .search-box {
       flex: 1 1 240px;
       min-width: 0;
@@ -190,7 +189,9 @@
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 315px), 1fr));
       gap: 14px;
+      width: 100%;
     }
+    .dish-list > * { min-width: 0; max-width: 100%; }
     .dish-row {
       background: var(--card);
       border: 1px solid var(--border);
@@ -199,6 +200,8 @@
       display: flex;
       gap: 12px;
       align-items: center;
+      width: 100%;
+      max-width: 100%;
       box-shadow: var(--shadow);
       animation: fadeSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
       transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
@@ -378,10 +381,16 @@
       .cart-bar-inner { flex-wrap: wrap; }
       .cart-btn { flex: 1 1 auto; text-align: center; }
     }
-    @media (max-width: 380px) {
-      .dish-row { align-items: flex-start; }
-      .dish-thumb { width: 64px; height: 64px; }
-      .add-btn { padding: 6px 10px; font-size: 12px; }
+    @media (max-width: 400px) {
+      .wrap { padding: 10px; }
+      .top-bar { padding: 8px 10px; }
+      .dish-row { padding: 9px; gap: 8px; }
+      .dish-thumb { width: 56px; height: 56px; font-size: 24px; border-radius: 10px; }
+      .dish-name { font-size: 13.5px; }
+      .dish-price { font-size: 14px; }
+      .add-btn { padding: 6px 9px; font-size: 11.5px; }
+      .step-btn { width: 24px; height: 24px; font-size: 12px; }
+      .qty-box { gap: 5px; }
     }
   </style>
 </head>
@@ -394,6 +403,7 @@
       </div>
       <div class="top-actions">
         <span class="table-pill" id="qrTableBadge">📖 Browse Mode</span>
+        <a href="/card.html" class="home-link">🎁 Loyalty</a>
         <a href="/" class="home-link">🏠 Home</a>
         <button type="button" class="theme-btn" id="menuThemeBtn" title="Switch Light / Dark Mode">☀️</button>
       </div>
@@ -444,6 +454,6 @@
     </div>
   </div>
 
-  <script src="/qr-menu.js?v=20261226_v2"></script>
+  <script src="/qr-menu.js?v=20261226_v3"></script>
 </body>
 </html>

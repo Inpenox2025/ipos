@@ -279,9 +279,12 @@ function openSettleBillModal(order, onSettled) {
         <div class="form-group"><label class="form-label">UPI / Card Ref</label><input id="sbRef" class="form-input" placeholder="Optional Ref"></div>
       </div>
       <div class="form-grid">
-        <div class="form-group"><label class="form-label">Customer Name</label><input id="sbCust" class="form-input" value="${esc(order.customer_name || "")}"></div>
-        <div class="form-group"><label class="form-label">Phone</label><input id="sbPhone" class="form-input" value="${esc(order.customer_phone || "")}"></div>
+        <div class="form-group"><label class="form-label">Customer Phone (Auto-Lookup &amp; Loyalty)</label><input type="tel" id="sbPhone" class="form-input" value="${esc(order.customer_phone || "")}" placeholder="10-digit mobile for stamps &amp; pass"></div>
+        <div class="form-group"><label class="form-label">Customer Name</label><input id="sbCust" class="form-input" value="${esc(order.customer_name || "")}" placeholder="Guest name"></div>
+        <div class="form-group"><label class="form-label">Email (Optional)</label><input type="email" id="sbEmail" class="form-input" placeholder="Email for profile"></div>
+        <div class="form-group"><label class="form-label">Notes / GSTIN</label><input id="sbNotes" class="form-input" placeholder="Preferences or GSTIN"></div>
       </div>
+      <div id="sbLoyaltyBox" style="display:none;padding:9px 12px;border-radius:10px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.38);font-size:12.5px;margin-bottom:8px;"></div>
       <div id="sbLiveTotal" style="font-size:20px;font-weight:800;color:var(--success);text-align:center;margin:10px 0;">
         Payable Total: ${formatCurrency(Math.round(Number(order.grand_total || 0)))}
       </div>
@@ -293,6 +296,36 @@ function openSettleBillModal(order, onSettled) {
   `;
   document.body.appendChild(ov);
   ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+
+  async function lookupCustomerByPhone() {
+    const ph = ov.querySelector("#sbPhone").value.trim();
+    const box = ov.querySelector("#sbLoyaltyBox");
+    if (ph.length < 7) { box.style.display = "none"; return; }
+    try {
+      const lr = await fetch(`${API_BASE}/employees?action=customer-lookup&phone=${encodeURIComponent(ph)}&restaurant_id=${order.restaurant_id}`, { headers: authHeaders() });
+      const ld = await lr.json();
+      if (ld.customer) {
+        const c = ld.customer;
+        if (!ov.querySelector("#sbCust").value.trim()) ov.querySelector("#sbCust").value = c.name || "";
+        if (!ov.querySelector("#sbEmail").value.trim() && c.email) ov.querySelector("#sbEmail").value = c.email;
+        const req = c.stamps_required || 6;
+        box.style.display = "block";
+        box.innerHTML = `
+          <div>💳 Returning Member <strong>${esc(c.name)}</strong> (${esc(c.card_code || "New Card")}) — <strong>${c.stamps_count || 0}/${req} Stamps</strong></div>
+          ${Number(c.rewards_available || 0) > 0
+            ? `<label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:700;color:var(--success);cursor:pointer;">
+                 <input type="checkbox" id="sbRedeemChk"> 🎁 Redeem 1× ${esc(c.reward_item_name || "Free Signature Biryani")} (${c.rewards_available} available!)
+               </label>`
+            : `<div style="font-size:11.5px;color:var(--text3);margin-top:2px;">Paying this bill automatically adds +1 stamp!</div>`}
+        `;
+      } else {
+        box.style.display = "block";
+        box.innerHTML = `✨ New Guest — Settling this bill creates their <strong>Apple/Google Wallet Loyalty Pass</strong> &amp; grants Stamp #1!`;
+      }
+    } catch (_) {}
+  }
+  ov.querySelector("#sbPhone").addEventListener("input", lookupCustomerByPhone);
+  lookupCustomerByPhone();
 
   function recompute() {
     const dt = ov.querySelector("#sbDiscType").value;
@@ -321,14 +354,43 @@ function openSettleBillModal(order, onSettled) {
         transaction_ref: ov.querySelector("#sbRef").value.trim(),
         paid_amount: payable,
         customer_name: ov.querySelector("#sbCust").value.trim(),
-        customer_phone: ov.querySelector("#sbPhone").value.trim()
+        customer_phone: ov.querySelector("#sbPhone").value.trim(),
+        customer_email: ov.querySelector("#sbEmail").value.trim() || null,
+        customer_notes: ov.querySelector("#sbNotes").value.trim() || null,
+        redeem_loyalty_reward: Boolean(ov.querySelector("#sbRedeemChk")?.checked)
       })
     });
     const d = await res.json();
     if (!d.success) { showToast(d.error || "Failed", "error"); btn.disabled = false; return; }
     showToast(d.message, "success");
     ov.remove();
-    window.ThermalPrinter.printThermalReceipt({ bill: d.bill, items: d.items, payments: d.payments, restaurant: d.restaurant });
+    window.ThermalPrinter.printThermalReceipt({ bill: d.bill, items: d.items, payments: d.payments, restaurant: d.restaurant, loyalty: d.loyalty });
+    if (d.loyalty?.card && window.generateQRCodeSVG) {
+      const lc = d.loyalty.card;
+      const lp = d.loyalty.program || {};
+      const passUrl = `${window.location.origin}/card.html?c=${encodeURIComponent(lc.card_code)}&t=${encodeURIComponent(lc.card_token)}`;
+      const cardPop = document.createElement("div");
+      cardPop.className = "modal-overlay";
+      cardPop.innerHTML = `
+        <div class="modal-box" style="max-width:420px;text-align:center;">
+          <h3>🎁 ${esc(lp.program_name || "Loyalty Card")} Updated!</h3>
+          <p style="font-size:13px;color:var(--text2);margin:6px 0 12px;">
+            Customer earned Stamp <strong>${lc.stamps_count}/${lp.stamps_required || 6}</strong>
+            ${lc.rewards_available > 0 ? `<br><strong style="color:var(--success);">🎉 ${lc.rewards_available}× ${esc(lp.reward_item_name)} Unlocked!</strong>` : ""}
+          </p>
+          <div style="background:#fff;padding:12px;border-radius:12px;display:inline-block;margin-bottom:10px;">${window.generateQRCodeSVG(passUrl, 150)}</div>
+          <div style="font-size:12px;color:var(--text3);margin-bottom:12px;">Guest scans QR to add card to Apple Wallet / Google Wallet &amp; invite friends (+1 free stamp each).</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <a href="${esc(passUrl)}" target="_blank" class="btn btn-primary btn-sm">💳 Open Wallet Card</a>
+            <button type="button" class="btn btn-secondary btn-sm copyPassBtn">Copy Link</button>
+            <button type="button" class="btn btn-outline btn-sm closeCardPop">Done</button>
+          </div>
+        </div>
+      `;
+      document.body.appendChild(cardPop);
+      cardPop.querySelector(".copyPassBtn").onclick = async () => { await navigator.clipboard?.writeText(passUrl); showToast("Loyalty card URL copied!", "success"); };
+      cardPop.querySelector(".closeCardPop").onclick = () => cardPop.remove();
+    }
     if (onSettled) onSettled();
   };
 }

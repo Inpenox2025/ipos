@@ -1,9 +1,66 @@
+const crypto = require("node:crypto");
 const { getSQL } = require("../shared/db");
 const { extractAuthToken, verifySessionToken } = require("../shared/authSession");
 const { parsePaginationParams, buildPaginationMeta, buildSafeIlikePattern } = require("../shared/pagination");
 const { toSafeInt, toSafeNum, canAccessRestaurant, resolveTargetRestaurantId, isSuperadminUser, safeErrorPayload } = require("../shared/sqlSafety");
 const { withRequestMonitor } = require("../shared/securityMonitor");
 const { MODULE_AUDIT_TABLES, ensureAuditColumnsForTables, formatActorDisplayName } = require("../shared/auditTrail");
+const {
+  ensureCustomerAndLoyaltySchema,
+  getOrCreateLoyaltyProgram,
+  upsertCustomerProfile,
+  getOrCreateLoyaltyCard,
+  applyStampsToCard,
+  processLoyaltyOnBillSettlement
+} = require("../shared/loyaltyEngine");
+
+function buildGoogleWalletSaveUrl(program, card, restaurant, custName, origin) {
+  const issuerId = String(process.env.GOOGLE_WALLET_ISSUER_ID || "").trim();
+  const saRaw = String(process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_JSON || "").trim();
+  if (!issuerId || !saRaw) return null;
+  try {
+    const sa = JSON.parse(saRaw);
+    if (!sa.client_email || !sa.private_key) return null;
+    const classId = `${issuerId}.ipos_rest_${restaurant.id}`;
+    const objectId = `${issuerId}.card_${card.card_code.replace(/[^A-Za-z0-9_]/g, "_")}`;
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+    const claims = {
+      iss: sa.client_email,
+      aud: "google",
+      typ: "savetowallet",
+      iat: Math.floor(Date.now() / 1000),
+      origins: origin ? [origin] : [],
+      payload: {
+        loyaltyClasses: [{
+          id: classId,
+          issuerName: restaurant.name || "Sree Akshaya Inn",
+          programName: program.program_name || "Royal Biryani Club",
+          reviewStatus: "UNDER_REVIEW",
+          hexBackgroundColor: program.card_theme_color || "#991b1b"
+        }],
+        loyaltyObjects: [{
+          id: objectId,
+          classId,
+          state: "ACTIVE",
+          accountId: card.card_code,
+          accountName: custName || "VIP Guest",
+          barcode: { type: "QR_CODE", value: `${origin || ""}/card.html?c=${encodeURIComponent(card.card_code)}&t=${encodeURIComponent(card.card_token)}` },
+          loyaltyPoints: {
+            label: `Stamps (${program.stamps_required || 6} = ${program.reward_item_name || "Free Biryani"})`,
+            balance: { int: Number(card.stamps_count || 0) }
+          }
+        }]
+      }
+    };
+    const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+    const signer = crypto.createSign("RSA-SHA256");
+    signer.update(`${header}.${body}`);
+    const sig = signer.sign(sa.private_key, "base64url");
+    return `https://pay.google.com/gp/v/save/${header}.${body}.${sig}`;
+  } catch (_) {
+    return null;
+  }
+}
 
 async function nextBillNumber(sql, restaurantId) {
   const rows = await sql`
@@ -21,18 +78,255 @@ async function nextBillNumber(sql, restaurantId) {
 
 module.exports = withRequestMonitor("pos", async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(200).end();
-  if (!extractAuthToken(req)) return res.status(401).json({ error: "Unauthorized. Please login." });
-  const sql = getSQL();
-  const user = await verifySessionToken(req, sql);
-  if (!user) return res.status(401).json({ error: "Unauthorized. Please login." });
-
-  await ensureAuditColumnsForTables(sql, "pos", MODULE_AUDIT_TABLES.pos);
   const action = String(req.query.action || req.body?.action || "pending-bills").toLowerCase();
-  const isSuper = isSuperadminUser(user);
-  const restId = resolveTargetRestaurantId(req, user, isSuper ? null : toSafeInt(user.restaurant_id));
-  const actorName = formatActorDisplayName(user);
 
   try {
+    // ═══════════════ PUBLIC LOYALTY WALLET CARD ROUTES ═══════════════
+    if (action === "public-loyalty-card") {
+      const sql = getSQL();
+      await ensureCustomerAndLoyaltySchema(sql);
+      const cardCode = String(req.query.c || req.query.card_code || "").trim();
+      const cardToken = String(req.query.t || req.query.token || "").trim();
+      const refCode = String(req.query.ref || "").trim();
+      const restParam = toSafeInt(req.query.r || req.query.restaurant_id);
+
+      // Invite / referral preview when ?ref= is opened by a friend
+      if (refCode && !cardCode) {
+        const refRows = await sql`
+          SELECT lc.referral_code, lc.restaurant_id, c.name AS referrer_name,
+                 r.name AS restaurant_name, r.city, r.address, r.phone, r.slug
+          FROM loyalty_cards lc
+          JOIN customers c ON lc.customer_id = c.id
+          JOIN restaurants r ON lc.restaurant_id = r.id
+          WHERE UPPER(lc.referral_code) = UPPER(${refCode})
+          LIMIT 1
+        `;
+        if (!refRows.length) return res.status(404).json({ error: "Referral link not found or expired." });
+        const rr = refRows[0];
+        const prog = await getOrCreateLoyaltyProgram(sql, rr.restaurant_id);
+        return res.status(200).json({
+          success: true,
+          mode: "referral_invite",
+          restaurant: { id: rr.restaurant_id, name: rr.restaurant_name, city: rr.city, address: rr.address, phone: rr.phone, slug: rr.slug },
+          program: prog,
+          referral: {
+            referral_code: rr.referral_code,
+            invited_by: String(rr.referrer_name || "A friend").split(" ")[0]
+          }
+        });
+      }
+
+      if (!cardCode) {
+        const restRows = restParam
+          ? await sql`SELECT id, name, city, address, phone, slug FROM restaurants WHERE id = ${restParam} AND is_active = true LIMIT 1`
+          : await sql`SELECT id, name, city, address, phone, slug FROM restaurants WHERE is_active = true ORDER BY id ASC LIMIT 1`;
+        if (!restRows.length) return res.status(404).json({ error: "Restaurant not found" });
+        const prog = await getOrCreateLoyaltyProgram(sql, restRows[0].id);
+        return res.status(200).json({
+          success: true,
+          mode: "join",
+          restaurant: restRows[0],
+          program: prog
+        });
+      }
+
+      const cardRows = await sql`
+        SELECT lc.*, c.name AS customer_name, c.phone AS customer_phone,
+               r.name AS restaurant_name, r.city, r.address, r.phone AS restaurant_phone, r.slug
+        FROM loyalty_cards lc
+        JOIN customers c ON lc.customer_id = c.id
+        JOIN restaurants r ON lc.restaurant_id = r.id
+        WHERE UPPER(lc.card_code) = UPPER(${cardCode})
+        LIMIT 1
+      `;
+      if (!cardRows.length || !cardToken || cardRows[0].card_token !== cardToken) {
+        return res.status(403).json({ error: "Valid loyalty card link is required. Scan the QR code on your bill receipt." });
+      }
+      const c = cardRows[0];
+      const prog = await getOrCreateLoyaltyProgram(sql, c.restaurant_id);
+      const txs = await sql`
+        SELECT tx_type, stamps_delta, rewards_delta, notes, created_at
+        FROM loyalty_transactions
+        WHERE card_id = ${c.id}
+        ORDER BY id DESC
+        LIMIT 12
+      `;
+
+      const lastVisitMs = c.last_visit_at ? new Date(c.last_visit_at).getTime() : Date.now();
+      const daysSinceVisit = Math.max(0, Math.floor((Date.now() - lastVisitMs) / 86400000));
+      const lapseDays = toSafeInt(prog.lapse_reminder_days, 21);
+      const isOverdue = daysSinceVisit >= lapseDays;
+
+      const googleReady = Boolean(process.env.GOOGLE_WALLET_ISSUER_ID && process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_JSON);
+      const appleReady = Boolean(process.env.APPLE_PASS_TYPE_ID && process.env.APPLE_PASS_TEAM_ID && process.env.APPLE_PASS_CERT_PEM);
+      const proto = String(req.headers?.["x-forwarded-proto"] || "https");
+      const host = String(req.headers?.host || "");
+      const origin = host ? `${proto}://${host}` : "";
+      const googleSaveUrl = googleReady ? buildGoogleWalletSaveUrl(prog, c, { id: c.restaurant_id, name: c.restaurant_name }, c.customer_name, origin) : null;
+
+      return res.status(200).json({
+        success: true,
+        mode: "card",
+        restaurant: { id: c.restaurant_id, name: c.restaurant_name, city: c.city, address: c.address, phone: c.restaurant_phone, slug: c.slug },
+        program: prog,
+        card: {
+          id: c.id,
+          card_code: c.card_code,
+          card_token: c.card_token,
+          customer_name: c.customer_name,
+          stamps_count: Number(c.stamps_count || 0),
+          lifetime_stamps: Number(c.lifetime_stamps || 0),
+          rewards_available: Number(c.rewards_available || 0),
+          rewards_redeemed: Number(c.rewards_redeemed || 0),
+          referral_code: c.referral_code,
+          review_submitted: Boolean(c.review_submitted),
+          last_visit_at: c.last_visit_at,
+          last_reminded_at: c.last_reminded_at,
+          days_since_visit: daysSinceVisit,
+          is_overdue: isOverdue,
+          overdue_message: isOverdue
+            ? `We miss you! You haven't visited in ${daysSinceVisit} days — drop by soon for Stamp #${Number(c.stamps_count || 0) + 1} toward your ${prog.reward_item_name}!`
+            : null,
+          push_enabled: Boolean(c.push_subscription_json)
+        },
+        transactions: txs,
+        wallet_capabilities: {
+          google_wallet_ready: Boolean(googleSaveUrl),
+          google_wallet_save_url: googleSaveUrl,
+          apple_pkpass_ready: appleReady
+        }
+      });
+    }
+
+    if (action === "public-loyalty-join") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      const sql = getSQL();
+      await ensureCustomerAndLoyaltySchema(sql);
+      const b = req.body || {};
+      const restId = toSafeInt(b.restaurant_id, 1);
+      const name = String(b.name || "").trim();
+      const phone = String(b.phone || "").trim();
+      const email = b.email ? String(b.email).trim() : null;
+      const refCode = b.referral_code ? String(b.referral_code).trim() : null;
+      if (!name || phone.length < 7) {
+        return res.status(400).json({ error: "Please enter your name and valid mobile number." });
+      }
+
+      const cust = await upsertCustomerProfile(sql, restId, { name, phone, email, visitIncrement: 0, spentIncrement: 0 });
+      const { card, created } = await getOrCreateLoyaltyCard(sql, restId, cust.id);
+      let finalCard = card;
+      let referralApplied = false;
+
+      if (refCode && created) {
+        const refRows = await sql`
+          SELECT * FROM loyalty_cards
+          WHERE UPPER(referral_code) = UPPER(${refCode}) AND restaurant_id = ${restId} AND customer_id != ${cust.id}
+          LIMIT 1
+        `;
+        if (refRows.length && !finalCard.referred_by_card_id) {
+          const referrer = refRows[0];
+          await sql`UPDATE loyalty_cards SET referred_by_card_id = ${referrer.id} WHERE id = ${finalCard.id}`;
+          await applyStampsToCard(sql, {
+            restaurantId: restId,
+            cardId: referrer.id,
+            stampsDelta: 1,
+            txType: "referral_bonus",
+            notes: `Friend ${name} joined via your invite — +1 Free Stamp!`
+          });
+          const friendStamp = await applyStampsToCard(sql, {
+            restaurantId: restId,
+            cardId: finalCard.id,
+            stampsDelta: 1,
+            txType: "friend_welcome_bonus",
+            notes: `Welcome bonus via friend referral (${referrer.referral_code}) — +1 Free Stamp!`
+          });
+          finalCard = friendStamp.card;
+          referralApplied = true;
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        card_code: finalCard.card_code,
+        card_token: finalCard.card_token,
+        referral_applied: referralApplied,
+        message: referralApplied
+          ? "Loyalty card created & BOTH you and your friend earned +1 Free Stamp!"
+          : created
+            ? "Your Royal Loyalty Card is ready! Add it to your phone or wallet."
+            : "Found your existing loyalty card!"
+      });
+    }
+
+    if (action === "public-loyalty-claim-review") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      const sql = getSQL();
+      await ensureCustomerAndLoyaltySchema(sql);
+      const b = req.body || {};
+      const cardCode = String(b.card_code || "").trim();
+      const cardToken = String(b.card_token || "").trim();
+      const rows = await sql`
+        SELECT * FROM loyalty_cards WHERE UPPER(card_code) = UPPER(${cardCode}) LIMIT 1
+      `;
+      if (!rows.length || !cardToken || rows[0].card_token !== cardToken) {
+        return res.status(403).json({ error: "Invalid card credentials" });
+      }
+      const c = rows[0];
+      if (c.review_submitted) {
+        return res.status(400).json({ error: "Google Review bonus stamp has already been claimed on this card." });
+      }
+      await sql`
+        UPDATE loyalty_cards SET review_submitted = true, review_rewarded_at = NOW() WHERE id = ${c.id}
+      `;
+      const resStamp = await applyStampsToCard(sql, {
+        restaurantId: c.restaurant_id,
+        cardId: c.id,
+        stampsDelta: 1,
+        txType: "google_review_bonus",
+        notes: "Google Review shared — +1 Free Stamp!"
+      });
+      return res.status(200).json({
+        success: true,
+        stamps_count: resStamp.card.stamps_count,
+        rewards_available: resStamp.card.rewards_available,
+        message: "Thank you for reviewing us on Google! +1 Free Stamp added to your card."
+      });
+    }
+
+    if (action === "public-loyalty-save-push") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      const sql = getSQL();
+      await ensureCustomerAndLoyaltySchema(sql);
+      const b = req.body || {};
+      const cardCode = String(b.card_code || "").trim();
+      const cardToken = String(b.card_token || "").trim();
+      const rows = await sql`
+        SELECT id, card_token FROM loyalty_cards WHERE UPPER(card_code) = UPPER(${cardCode}) LIMIT 1
+      `;
+      if (!rows.length || !cardToken || rows[0].card_token !== cardToken) {
+        return res.status(403).json({ error: "Invalid card credentials" });
+      }
+      const platform = b.wallet_platform ? String(b.wallet_platform).slice(0, 28) : "pwa";
+      const subJson = b.subscription ? JSON.stringify(b.subscription).slice(0, 3500) : "enabled";
+      await sql`
+        UPDATE loyalty_cards
+        SET wallet_platform = ${platform},
+            push_subscription_json = ${subJson}
+        WHERE id = ${rows[0].id}
+      `;
+      return res.status(200).json({ success: true, message: "Wallet lock-screen reminders enabled!" });
+    }
+
+    // ═══════════════ AUTHENTICATED CASHIER / POS ROUTES ═══════════════
+    if (!extractAuthToken(req)) return res.status(401).json({ error: "Unauthorized. Please login." });
+    const sql = getSQL();
+    const user = await verifySessionToken(req, sql);
+    if (!user) return res.status(401).json({ error: "Unauthorized. Please login." });
+
+    await ensureAuditColumnsForTables(sql, "pos", MODULE_AUDIT_TABLES.pos);
+    const isSuper = isSuperadminUser(user);
+    const restId = resolveTargetRestaurantId(req, user, isSuper ? null : toSafeInt(user.restaurant_id));
+    const actorName = formatActorDisplayName(user);
     if (action === "pending-bills") {
       const orders = await sql`
         SELECT o.*, dt.table_code, f.name AS floor_name, r.name AS restaurant_name,
@@ -186,24 +480,31 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
         `.catch(() => {});
       }
 
-      // Upsert Customer CRM profile if phone given
+      // Upsert full Customer CRM profile & update Loyalty Card Stamps / Free Biryani Rewards
+      let loyaltySummary = null;
       if (custPhone && custPhone.length >= 7) {
-        const existingCust = await sql`
-          SELECT id FROM customers WHERE restaurant_id = ${ord.restaurant_id} AND phone = ${custPhone} LIMIT 1
-        `;
-        if (existingCust.length) {
-          await sql`
-            UPDATE customers
-            SET name = ${custName}, visits_count = COALESCE(visits_count, 0) + 1,
-                total_spent = COALESCE(total_spent, 0) + ${grandTotal}, last_visit_at = NOW()
-            WHERE id = ${existingCust[0].id}
-          `;
-        } else {
-          await sql`
-            INSERT INTO customers (restaurant_id, name, phone, visits_count, total_spent, last_visit_at)
-            VALUES (${ord.restaurant_id}, ${custName}, ${custPhone}, 1, ${grandTotal}, NOW())
-          `;
-        }
+        const cust = await upsertCustomerProfile(sql, ord.restaurant_id, {
+          name: custName,
+          phone: custPhone,
+          email: b.customer_email || null,
+          gstin: b.customer_gstin || null,
+          address: b.customer_address || null,
+          notes: b.customer_notes || null,
+          visitIncrement: 1,
+          spentIncrement: grandTotal
+        });
+        await sql`UPDATE orders SET customer_id = ${cust.id} WHERE id = ${orderId}`.catch(() => {});
+        loyaltySummary = await processLoyaltyOnBillSettlement(sql, {
+          restaurantId: ord.restaurant_id,
+          customerId: cust.id,
+          orderId,
+          billId: bill.id,
+          billNumber,
+          grandTotal,
+          redeemReward: Boolean(b.redeem_loyalty_reward),
+          actorId: user.id,
+          actorName
+        });
       }
 
       return res.status(200).json({
@@ -215,7 +516,8 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
         items,
         payments: recordedPayments,
         restaurant: rest,
-        table_freed: tableFreed
+        table_freed: tableFreed,
+        loyalty: loyaltySummary
       });
     }
 

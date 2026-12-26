@@ -234,36 +234,115 @@ async function renderManageFloorsTables(sub) {
   load();
 }
 
-// 3. TABLE QR CODES GENERATOR & PRINT SHEET
+// 3. TABLE QR CODES & CUSTOMIZABLE PRINT STUDIO
 async function renderTableQrPrintUI(sub) {
   const restId = window.getEffectiveRestaurantId();
   sub.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
       <div>
-        <h3 style="font-size:16px;font-weight:700;">📷 Table QR Codes for Menu Browsing &amp; Ordering</h3>
-        <p style="font-size:12.5px;color:var(--text3);">Print A4 standee cards or thermal stickers to paste on each dining table.</p>
+        <h3 style="font-size:16px;font-weight:700;">📷 Print Table QR Codes (Custom Size &amp; Page Layout)</h3>
+        <p style="font-size:12.5px;color:var(--text3);">Customize paper format, cards per page, and QR pixel size with live preview before printing.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-primary" id="printAllQrA4Btn">🖨️ Print A4 Table QR Sheet</button>
-        <button class="btn btn-secondary" id="printAllQrThermalBtn">🧾 Print Thermal QR Stickers</button>
+        <button class="btn btn-primary" id="printCustomQrBtn">🖨️ Print Custom QR Sheet</button>
       </div>
     </div>
+
+    <div class="card" style="background:var(--bg-primary);padding:14px;margin-bottom:14px;">
+      <div class="form-grid">
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Filter Floor</label>
+          <select id="qrPrintFloorSel" class="form-select"><option value="all">All Floors</option></select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Paper / Printer Size</label>
+          <select id="qrPaperSel" class="form-select">
+            <option value="a4_portrait">A4 Portrait (Standard)</option>
+            <option value="a4_landscape">A4 Landscape</option>
+            <option value="a5_portrait">A5 Sheet</option>
+            <option value="letter_portrait">US Letter</option>
+            <option value="thermal_80">Thermal 80mm Roll</option>
+            <option value="thermal_58">Thermal 58mm Roll</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Columns per Row</label>
+          <select id="qrColsSel" class="form-select">
+            <option value="1">1 Column (Full Width)</option>
+            <option value="2">2 Columns</option>
+            <option value="3" selected>3 Columns</option>
+            <option value="4">4 Columns</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Cards Per Page</label>
+          <select id="qrPerPageSel" class="form-select">
+            <option value="0">Auto Flow (No Forced Breaks)</option>
+            <option value="2">2 Cards / Page</option>
+            <option value="4">4 Cards / Page (2×2)</option>
+            <option value="6">6 Cards / Page (3×2)</option>
+            <option value="9" selected>9 Cards / Page (3×3)</option>
+            <option value="12">12 Cards / Page (4×3)</option>
+            <option value="16">16 Cards / Page (4×4)</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">QR Code Size: <strong id="qrSizeVal">140px</strong></label>
+          <input type="range" id="qrSizeRange" min="90" max="240" step="10" value="140" style="width:100%;margin-top:6px;">
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label">Card Label / Instruction</label>
+          <input id="qrFooterText" class="form-input" value="SCAN TO BROWSE MENU &amp; ORDER">
+        </div>
+      </div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+        <label><input type="checkbox" id="qrShowRest" checked> Show Restaurant Name</label>
+        <label><input type="checkbox" id="qrShowFloor" checked> Show Floor Name</label>
+        <label><input type="checkbox" id="qrCompactPad"> Compact Sticker Margins</label>
+      </div>
+    </div>
+
     <div id="qrCardsGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px;">Loading QR codes...</div>
   `;
 
-  async function load() {
-    const res = await fetch(`${API_BASE}/tables?action=tables-list&restaurant_id=${restId}`, { headers: authHeaders() });
-    const tables = (await res.json()).tables || [];
-    const origin = window.location.origin;
+  let allTables = [];
+  const origin = window.location.origin;
 
-    document.getElementById("qrCardsGrid").innerHTML = tables.map((t) => {
+  function getPrintSettings() {
+    return {
+      floorFilter: document.getElementById("qrPrintFloorSel").value,
+      paper: document.getElementById("qrPaperSel").value,
+      cols: parseInt(document.getElementById("qrColsSel").value, 10) || 3,
+      perPage: parseInt(document.getElementById("qrPerPageSel").value, 10) || 0,
+      qrSize: parseInt(document.getElementById("qrSizeRange").value, 10) || 140,
+      footerText: document.getElementById("qrFooterText").value.trim() || "SCAN TO BROWSE MENU & ORDER",
+      showRest: document.getElementById("qrShowRest").checked,
+      showFloor: document.getElementById("qrShowFloor").checked,
+      compact: document.getElementById("qrCompactPad").checked
+    };
+  }
+
+  function renderPreviewGrid() {
+    const cfg = getPrintSettings();
+    document.getElementById("qrSizeVal").textContent = `${cfg.qrSize}px`;
+    const filtered = cfg.floorFilter === "all"
+      ? allTables
+      : allTables.filter((t) => String(t.floor_id) === String(cfg.floorFilter));
+
+    const gridEl = document.getElementById("qrCardsGrid");
+    const minCardW = Math.max(200, cfg.qrSize + 64);
+    gridEl.style.gridTemplateColumns = `repeat(auto-fill, minmax(min(100%, ${minCardW}px), 1fr))`;
+
+    gridEl.innerHTML = filtered.map((t) => {
       const url = `${origin}/menu.html?r=${t.restaurant_id}&t=${t.id}&code=${encodeURIComponent(t.qr_token)}`;
-      const qrSvg = window.generateQRCodeSVG(url, 140);
+      const qrSvg = window.generateQRCodeSVG(url, cfg.qrSize);
       return `
-        <div class="card" style="background:var(--bg-primary);text-align:center;padding:16px;">
-          <div style="font-weight:800;font-size:16px;">${esc(t.table_code)}</div>
-          <div style="font-size:12px;color:var(--text3);margin-bottom:10px;">${esc(t.floor_name || "")} • ${t.capacity} Seats</div>
+        <div class="card" style="background:var(--bg-primary);text-align:center;padding:${cfg.compact ? "10px" : "16px"};">
+          ${cfg.showRest ? `<div style="font-size:11px;font-weight:800;color:var(--warning);text-transform:uppercase;">${esc(t.restaurant_name || "Sree Akshaya Inn")}</div>` : ""}
+          <div style="font-weight:800;font-size:16px;margin-top:2px;">${esc(t.table_code)}</div>
+          ${cfg.showFloor ? `<div style="font-size:12px;color:var(--text3);margin-bottom:10px;">${esc(t.floor_name || "")} • ${t.capacity} Seats</div>` : `<div style="margin-bottom:8px;"></div>`}
           <div style="margin:0 auto 10px;">${qrSvg}</div>
+          <div style="font-size:10.5px;font-weight:700;margin-bottom:8px;color:var(--text2);">${esc(cfg.footerText)}</div>
           <div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap;">
             <a href="${esc(url)}" target="_blank" class="btn btn-xs btn-primary">Open</a>
             <button class="btn btn-xs btn-secondary copyQrBtn" data-url="${esc(url)}">Copy Link</button>
@@ -271,7 +350,7 @@ async function renderTableQrPrintUI(sub) {
           </div>
         </div>
       `;
-    }).join("");
+    }).join("") || `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text3);">No tables match this floor filter.</div>`;
 
     sub.querySelectorAll(".copyQrBtn").forEach((b) => b.onclick = async () => {
       await navigator.clipboard?.writeText(b.dataset.url);
@@ -282,43 +361,121 @@ async function renderTableQrPrintUI(sub) {
       await fetch(`${API_BASE}/tables?action=qr-regenerate`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
       load();
     });
+  }
 
-    function openQrPrintSheet(mode) {
-      const win = window.open("", "_blank", "width=920,height=840");
-      if (!win) return showToast("Allow popups to print QR sheets", "warning");
-      const cardsHtml = tables.map((t) => {
-        const url = `${origin}/menu.html?r=${t.restaurant_id}&t=${t.id}&code=${encodeURIComponent(t.qr_token)}`;
-        return `
-          <div class="qr-card">
-            <div class="rest">${esc(t.restaurant_name || "Sree Akshaya Inn")}</div>
-            <div class="tbl">TABLE ${esc(t.table_code)}</div>
-            <div class="flr">${esc(t.floor_name || "")}</div>
-            <div class="svg-wrap">${window.generateQRCodeSVG(url, mode === "thermal" ? 130 : 150)}</div>
-            <div class="cta">SCAN TO BROWSE MENU &amp; ORDER</div>
-          </div>
-        `;
-      }).join("");
-      win.document.write(`<!DOCTYPE html><html><head><title>Table QR Codes</title><style>
-        @page { size: ${mode === "thermal" ? "80mm auto" : "A4 portrait"}; margin: ${mode === "thermal" ? "2mm" : "10mm"}; }
-        body { font-family: Arial, sans-serif; color: #000; margin: 0; }
-        .grid { display: ${mode === "thermal" ? "flex; flex-direction: column; gap: 14px; width: 72mm; margin: 0 auto;" : "grid; grid-template-columns: repeat(3, 1fr); gap: 12px;"}; }
-        .qr-card { border: 2px solid #991b1b; border-radius: 10px; padding: 12px; text-align: center; page-break-inside: avoid; }
-        .rest { font-size: 12px; font-weight: 800; color: #991b1b; text-transform: uppercase; }
-        .tbl { font-size: 20px; font-weight: 900; margin-top: 2px; }
-        .flr { font-size: 11px; color: #475569; margin-bottom: 8px; }
-        .cta { font-size: 10.5px; font-weight: 800; margin-top: 8px; letter-spacing: 0.4px; }
-        @media print { .no-print { display: none; } }
-      </style></head><body>
-        <div class="no-print" style="padding:12px;text-align:center;"><button onclick="window.print()" style="padding:8px 18px;font-weight:bold;cursor:pointer;">🖨️ Print QR Sheet</button></div>
-        <div class="grid">${cardsHtml}</div>
-        <script>setTimeout(() => window.print(), 300);</script>
-      </body></html>`);
-      win.document.close();
+  async function load() {
+    const res = await fetch(`${API_BASE}/tables?action=tables-list&restaurant_id=${restId}`, { headers: authHeaders() });
+    allTables = (await res.json()).tables || [];
+
+    const floorMap = new Map();
+    for (const t of allTables) {
+      if (t.floor_id && !floorMap.has(String(t.floor_id))) {
+        floorMap.set(String(t.floor_id), t.floor_name || `Floor ${t.floor_id}`);
+      }
+    }
+    const flSel = document.getElementById("qrPrintFloorSel");
+    const prevFloor = flSel.value;
+    flSel.innerHTML = `<option value="all">All Floors (${allTables.length} Tables)</option>` +
+      Array.from(floorMap.entries()).map(([fid, fname]) => `<option value="${fid}">${esc(fname)}</option>`).join("");
+    if ([...flSel.options].some((o) => o.value === prevFloor)) flSel.value = prevFloor;
+
+    renderPreviewGrid();
+  }
+
+  function openCustomQrPrintWindow() {
+    const cfg = getPrintSettings();
+    const list = cfg.floorFilter === "all"
+      ? allTables
+      : allTables.filter((t) => String(t.floor_id) === String(cfg.floorFilter));
+    if (!list.length) return showToast("No tables selected to print", "warning");
+
+    const isThermal = cfg.paper.startsWith("thermal_");
+    const paperCssMap = {
+      a4_portrait: "A4 portrait",
+      a4_landscape: "A4 landscape",
+      a5_portrait: "A5 portrait",
+      letter_portrait: "letter portrait",
+      thermal_80: "80mm auto",
+      thermal_58: "58mm auto"
+    };
+    const pageCssSize = paperCssMap[cfg.paper] || "A4 portrait";
+    const cols = isThermal ? 1 : cfg.cols;
+    const perPage = isThermal ? 0 : cfg.perPage;
+    const chunks = [];
+    if (perPage > 0) {
+      for (let i = 0; i < list.length; i += perPage) chunks.push(list.slice(i, i + perPage));
+    } else {
+      chunks.push(list);
     }
 
-    document.getElementById("printAllQrA4Btn").onclick = () => openQrPrintSheet("a4");
-    document.getElementById("printAllQrThermalBtn").onclick = () => openQrPrintSheet("thermal");
+    const pagesHtml = chunks.map((chunk, pIdx) => `
+      <div class="page ${pIdx < chunks.length - 1 ? "break-after" : ""}">
+        <div class="grid">
+          ${chunk.map((t) => {
+            const url = `${origin}/menu.html?r=${t.restaurant_id}&t=${t.id}&code=${encodeURIComponent(t.qr_token)}`;
+            return `
+              <div class="qr-card">
+                ${cfg.showRest ? `<div class="rest">${esc(t.restaurant_name || "Sree Akshaya Inn")}</div>` : ""}
+                <div class="tbl">TABLE ${esc(t.table_code)}</div>
+                ${cfg.showFloor ? `<div class="flr">${esc(t.floor_name || "")}</div>` : ""}
+                <div class="svg-wrap">${window.generateQRCodeSVG(url, isThermal ? Math.min(cfg.qrSize, cfg.paper === "thermal_58" ? 130 : 170) : cfg.qrSize)}</div>
+                <div class="cta">${esc(cfg.footerText)}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `).join("");
+
+    const win = window.open("", "_blank", "width=960,height=840");
+    if (!win) return showToast("Allow popups to print QR sheets", "warning");
+    win.document.write(`<!DOCTYPE html><html><head><title>Custom Table QR Print</title><style>
+      @page { size: ${pageCssSize}; margin: ${isThermal ? "2mm" : cfg.compact ? "5mm" : "10mm"}; }
+      body { font-family: Arial, sans-serif; color: #000; margin: 0; }
+      .break-after { page-break-after: always; }
+      .grid {
+        ${isThermal
+          ? `display: flex; flex-direction: column; gap: 10px; width: ${cfg.paper === "thermal_58" ? "52mm" : "74mm"}; margin: 0 auto;`
+          : `display: grid; grid-template-columns: repeat(${cols}, 1fr); gap: ${cfg.compact ? "7px" : "12px"};`}
+      }
+      .qr-card {
+        border: 2px solid #991b1b;
+        border-radius: ${cfg.compact ? "7px" : "10px"};
+        padding: ${cfg.compact ? "8px" : "14px"};
+        text-align: center;
+        page-break-inside: avoid;
+      }
+      .rest { font-size: ${cfg.compact ? "10px" : "12px"}; font-weight: 800; color: #991b1b; text-transform: uppercase; }
+      .tbl { font-size: ${cfg.compact ? "16px" : "20px"}; font-weight: 900; margin-top: 2px; }
+      .flr { font-size: 11px; color: #475569; margin-bottom: 6px; }
+      .svg-wrap { display: flex; justify-content: center; margin: 4px 0; }
+      .cta { font-size: 10px; font-weight: 800; margin-top: 6px; letter-spacing: 0.4px; }
+      @media print { .no-print { display: none; } }
+    </style></head><body>
+      <div class="no-print" style="padding:12px;text-align:center;">
+        <button onclick="window.print()" style="padding:8px 18px;font-weight:bold;cursor:pointer;">🖨️ Print (${esc(cfg.paper.replace("_", " ").toUpperCase())}, ${cols} col${cols > 1 ? "s" : ""}, QR ${cfg.qrSize}px)</button>
+      </div>
+      ${pagesHtml}
+      <script>setTimeout(() => window.print(), 300);</script>
+    </body></html>`);
+    win.document.close();
   }
+
+  ["qrPrintFloorSel", "qrPaperSel", "qrColsSel", "qrPerPageSel", "qrShowRest", "qrShowFloor", "qrCompactPad"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", renderPreviewGrid);
+  });
+  ["qrSizeRange", "qrFooterText"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("input", renderPreviewGrid);
+  });
+  document.getElementById("qrPaperSel")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val === "thermal_80" || val === "thermal_58") {
+      document.getElementById("qrColsSel").value = "1";
+      document.getElementById("qrPerPageSel").value = "0";
+      renderPreviewGrid();
+    }
+  });
+  document.getElementById("printCustomQrBtn").onclick = openCustomQrPrintWindow;
   load();
 }
 

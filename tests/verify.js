@@ -111,6 +111,7 @@ async function run() {
   execSync("node scripts/build-static.js", { cwd: ROOT, stdio: "pipe" });
   assert(fs.existsSync(path.join(ROOT, "public", "index.html")), "public/index.html missing");
   assert(fs.existsSync(path.join(ROOT, "public", "menu.html")), "public/menu.html missing");
+  assert(fs.existsSync(path.join(ROOT, "public", "card.html")), "public/card.html missing");
   assert(fs.existsSync(path.join(ROOT, "public", "admin", "dashboard.html")), "public/admin/dashboard.html missing");
   assert(!fs.existsSync(path.join(ROOT, "public", "shared")), "shared/ must NOT be copied to public/");
   console.log("   OK (Vercel public/ build output verified)");
@@ -326,7 +327,7 @@ async function run() {
     assert.strictEqual(okRes.payload?.images_attached, SEED_DISHES.length);
     assert.strictEqual(okRes.payload?.tables_seeded, 13);
     assert.strictEqual(okRes.payload?.users_seeded, true);
-    assert(queryCount < 100, `Expected < 100 batched queries for /api/setup, got ${queryCount}`);
+    assert(queryCount < 115, `Expected < 115 batched queries for /api/setup, got ${queryCount}`);
     console.log(`   OK (/api/setup fresh seed completed in ${queryCount} batched queries, missing-env, redaction & ${okRes.payload.images_attached} WebP images verified)`);
 
     console.log("10. Verifying PDF WebP dish image bank & 197-dish sync handler...");
@@ -420,7 +421,8 @@ async function run() {
       [ordersHandler, "https://ipos.pages.dev/api/orders?action=pending-review-list&restaurant_id=all"],
       [ordersHandler, "https://ipos.pages.dev/api/orders?action=kot-list&status=active"],
       [posHandler, "https://ipos.pages.dev/api/pos?action=bills-list&restaurant_id=all&page=1&limit=10"],
-      [superHandler, "https://ipos.pages.dev/api/super?action=restaurants-list&page=1&limit=10"]
+      [superHandler, "https://ipos.pages.dev/api/super?action=restaurants-list&page=1&limit=10"],
+      [superHandler, "https://ipos.pages.dev/api/super?action=dashboard-stats&restaurant_id=all&start_date=2026-12-01&end_date=2026-12-26"]
     ];
     for (const [h, url] of sqlRoutes) {
       const r = await handleCloudflareRequest(h, {
@@ -437,10 +439,161 @@ async function run() {
     }
     const menuHtmlSrc = fs.readFileSync(path.join(ROOT, "menu.html"), "utf8");
     assert(menuHtmlSrc.includes('[data-theme="light"]') && menuHtmlSrc.includes('id="menuThemeBtn"'), "menu.html must support Light Mode & toggle button");
+    assert(menuHtmlSrc.includes("@media (max-width: 400px)") && menuHtmlSrc.includes("overflow-x: hidden"), "menu.html must handle 320px width cleanly");
+    const floorsModuleSrc = fs.readFileSync(path.join(ROOT, "admin", "modules", "floors.js"), "utf8");
+    assert(floorsModuleSrc.includes("qrPaperSel") && floorsModuleSrc.includes("qrPerPageSel") && floorsModuleSrc.includes("qrSizeRange"), "QR print studio must include paper, cards-per-page, and size controls");
     const { MENU_CATEGORIES, MENU_ITEMS } = require("../shared/menuCatalog");
     assert(MENU_CATEGORIES.some((c) => c.label === "Billing & Kitchen Orders"), "Expected friendly menu category labels");
     assert(MENU_ITEMS.some((m) => m.label === "Dishes & Photos"), "Expected friendly menu item labels");
-    console.log("   OK (All 6 paginated/filtered Neon SQL queries verified flat, DevTools UA-switch 200 OK & Light Mode /menu verified)");
+    console.log("   OK (All 7 Neon SQL queries inc. dashboard-stats verified, DevTools UA-switch 200 OK, 320px /menu & QR Custom Print verified)");
+
+    console.log("12. Verifying Customer CRM saving, 6-Stamp Loyalty Cards, Referrals & Review Bonuses...");
+    const empHandler = require("../api/employees");
+    const loyaltyCardState = {
+      id: 10, restaurant_id: 1, customer_id: 50, card_code: "LC-AAA111", card_token: "tok12345",
+      stamps_count: 5, lifetime_stamps: 5, rewards_available: 0, rewards_redeemed: 0,
+      referral_code: "BIR-REF99", review_submitted: false
+    };
+    const friendCardState = {
+      id: 11, restaurant_id: 1, customer_id: 51, card_code: "LC-BBB222", card_token: "tok67890",
+      stamps_count: 0, lifetime_stamps: 0, rewards_available: 0, rewards_redeemed: 0,
+      referral_code: "BIR-FRD22", referred_by_card_id: null, review_submitted: false
+    };
+
+    globalThis.fetch = async (_url, opts) => {
+      const body = JSON.parse(opts?.body || "{}");
+      const q = String(body.query || "");
+      const params = Array.isArray(body.params) ? body.params : [];
+      let fields = [];
+      let rows = [];
+
+      if (/FROM users u[\s\S]*WHERE u\.id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "is_active", dataTypeID: 16 },
+          { name: "session_version", dataTypeID: 23 }, { name: "last_logout_at", dataTypeID: 25 },
+          { name: "is_revoked", dataTypeID: 16 }
+        ];
+        rows = [["2", "t", "1", null, "f"]];
+      } else if (/FROM loyalty_programs WHERE restaurant_id/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "program_name", dataTypeID: 25 }, { name: "stamps_required", dataTypeID: 23 },
+          { name: "reward_item_name", dataTypeID: 25 }, { name: "visit_cadence_days", dataTypeID: 23 },
+          { name: "lapse_reminder_days", dataTypeID: 23 }, { name: "is_active", dataTypeID: 16 }
+        ];
+        rows = [["1", "1", "Royal Biryani Club", "6", "Free Signature Biryani", "14", "21", "t"]];
+      } else if (/SELECT \* FROM customers WHERE id =/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }, { name: "phone", dataTypeID: 25 }];
+        rows = [["50", "1", "Ramesh", "9876543210"]];
+      } else if (/SELECT \* FROM customers WHERE restaurant_id = .* AND phone =/i.test(q)) {
+        fields = [];
+        rows = [];
+      } else if (/INSERT INTO customers/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }, { name: "phone", dataTypeID: 25 }];
+        rows = [["51", "1", String(params[1] || "Friend"), String(params[2] || "9998887770")]];
+      } else if (/SELECT \* FROM loyalty_cards WHERE restaurant_id = .* AND customer_id =/i.test(q)) {
+        const cid = Number(params[1]);
+        const target = cid === 50 ? loyaltyCardState : null;
+        if (target) {
+          fields = [
+            { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+            { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 },
+            { name: "stamps_count", dataTypeID: 23 }, { name: "lifetime_stamps", dataTypeID: 23 },
+            { name: "rewards_available", dataTypeID: 23 }, { name: "rewards_redeemed", dataTypeID: 23 },
+            { name: "referral_code", dataTypeID: 25 }, { name: "review_submitted", dataTypeID: 16 }
+          ];
+          rows = [[String(target.id), "1", String(target.customer_id), target.card_code, target.card_token, String(target.stamps_count), String(target.lifetime_stamps), String(target.rewards_available), String(target.rewards_redeemed), target.referral_code, target.review_submitted ? "t" : "f"]];
+        }
+      } else if (/INSERT INTO loyalty_cards/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 },
+          { name: "stamps_count", dataTypeID: 23 }, { name: "lifetime_stamps", dataTypeID: 23 },
+          { name: "rewards_available", dataTypeID: 23 }, { name: "rewards_redeemed", dataTypeID: 23 },
+          { name: "referral_code", dataTypeID: 25 }, { name: "review_submitted", dataTypeID: 16 }
+        ];
+        rows = [["11", "1", "51", friendCardState.card_code, friendCardState.card_token, "0", "0", "0", "0", friendCardState.referral_code, "f"]];
+      } else if (/FROM loyalty_cards[\s\S]*referral_code/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "referral_code", dataTypeID: 25 }, { name: "stamps_count", dataTypeID: 23 }
+        ];
+        rows = [["10", "1", "50", loyaltyCardState.card_code, loyaltyCardState.referral_code, String(loyaltyCardState.stamps_count)]];
+      } else if (/SELECT \* FROM loyalty_cards WHERE id =/i.test(q)) {
+        const cid = Number(params[0]);
+        const target = cid === 10 ? loyaltyCardState : friendCardState;
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 },
+          { name: "stamps_count", dataTypeID: 23 }, { name: "lifetime_stamps", dataTypeID: 23 },
+          { name: "rewards_available", dataTypeID: 23 }, { name: "rewards_redeemed", dataTypeID: 23 },
+          { name: "referral_code", dataTypeID: 25 }, { name: "review_submitted", dataTypeID: 16 }
+        ];
+        rows = [[String(target.id), "1", String(target.customer_id), target.card_code, target.card_token, String(target.stamps_count), String(target.lifetime_stamps), String(target.rewards_available), String(target.rewards_redeemed), target.referral_code, target.review_submitted ? "t" : "f"]];
+      } else if (/UPDATE loyalty_cards[\s\S]*SET stamps_count/i.test(q)) {
+        const cid = Number(params[4]);
+        const target = cid === 10 ? loyaltyCardState : friendCardState;
+        target.stamps_count = Number(params[0]);
+        target.lifetime_stamps = Number(params[1]);
+        target.rewards_available = Number(params[2]);
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "stamps_count", dataTypeID: 23 },
+          { name: "lifetime_stamps", dataTypeID: 23 }, { name: "rewards_available", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 }
+        ];
+        rows = [[String(target.id), String(target.stamps_count), String(target.lifetime_stamps), String(target.rewards_available), target.card_code, target.card_token]];
+      } else if (/SELECT \* FROM loyalty_cards WHERE UPPER\(card_code\)/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 },
+          { name: "stamps_count", dataTypeID: 23 }, { name: "rewards_available", dataTypeID: 23 },
+          { name: "review_submitted", dataTypeID: 16 }
+        ];
+        rows = [["11", "1", "51", friendCardState.card_code, friendCardState.card_token, String(friendCardState.stamps_count), String(friendCardState.rewards_available), friendCardState.review_submitted ? "t" : "f"]];
+      }
+      return { ok: true, status: 200, json: async () => ({ fields, rows }) };
+    };
+
+    // Friend joins via referral link -> BOTH friend (1) & referrer (5+1=6 => 1 Free Biryani!) earn +1 stamp
+    const joinRes = await handleCloudflareRequest(posHandler, {
+      request: new Request("https://ipos.pages.dev/api/pos?action=public-loyalty-join", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ restaurant_id: 1, name: "Kiran", phone: "9998887770", referral_code: "BIR-REF99" })
+      }),
+      env: {}
+    });
+    assert.strictEqual(joinRes.status, 200);
+    const joinData = await joinRes.json();
+    assert.strictEqual(joinData.referral_applied, true);
+    assert.strictEqual(loyaltyCardState.rewards_available, 1, "6th stamp via referral must unlock 1 Free Biryani reward");
+    assert.strictEqual(loyaltyCardState.stamps_count, 0, "Stamps should wrap to 0 after unlocking Free Biryani");
+    assert.strictEqual(friendCardState.stamps_count, 1, "Friend must earn +1 welcome stamp");
+
+    // Friend submits Google review -> earns another +1 stamp
+    const revRes = await handleCloudflareRequest(posHandler, {
+      request: new Request("https://ipos.pages.dev/api/pos?action=public-loyalty-claim-review", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ card_code: friendCardState.card_code, card_token: friendCardState.card_token })
+      }),
+      env: {}
+    });
+    assert.strictEqual(revRes.status, 200);
+    const revData = await revRes.json();
+    assert.strictEqual(revData.stamps_count, 2, "Review claim must award +1 stamp");
+
+    // Staff customer-save endpoint check
+    const saveCustRes = await handleCloudflareRequest(empHandler, {
+      request: new Request("https://ipos.pages.dev/api/employees?action=customer-save", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ restaurant_id: 1, name: "Suresh", phone: "9123456780", email: "suresh@example.com", tags: "VIP" })
+      }),
+      env: {}
+    });
+    assert.strictEqual(saveCustRes.status, 200);
+    console.log("   OK (Customer save, 6-stamp Free Biryani reward unlock, dual-stamp Referral & Google Review verified)");
   } finally {
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {

@@ -67,8 +67,10 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
       const startMs = Date.parse(`${startDate}T00:00:00Z`);
       const endMs = Date.parse(`${endDate}T00:00:00Z`);
       const spanDays = !isNaN(startMs) && !isNaN(endMs) ? Math.max(0, Math.round((endMs - startMs) / 86400000)) : 365;
-      const granularity = spanDays <= 62 ? "day" : "month";
-      const bucketFmt = granularity === "day" ? "YYYY-MM-DD" : "YYYY-MM";
+      const isDaily = spanDays <= 62;
+      const granularity = isDaily ? "day" : "month";
+      const safeRestId = rId || 0;
+      const noRestFilter = !rId;
 
       const [
         billsAgg,
@@ -77,37 +79,42 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
         tablesAgg,
         restCountAgg,
         restBreakdown,
-        trendRows,
+        billsTrendRows,
+        expensesTrendRows,
         paymentMixRows
       ] = await Promise.all([
-        rId
-          ? sql`SELECT COALESCE(SUM(grand_total), 0)::numeric(14,2) AS total_revenue, COUNT(*)::int AS total_bills, COALESCE(SUM(tax_amount), 0)::numeric(14,2) AS total_tax FROM bills WHERE status = 'paid' AND bill_date BETWEEN ${startDate} AND ${endDate} AND restaurant_id = ${rId}`
-          : sql`SELECT COALESCE(SUM(grand_total), 0)::numeric(14,2) AS total_revenue, COUNT(*)::int AS total_bills, COALESCE(SUM(tax_amount), 0)::numeric(14,2) AS total_tax FROM bills WHERE status = 'paid' AND bill_date BETWEEN ${startDate} AND ${endDate}`,
-        rId
-          ? sql`
-              SELECT
-                COUNT(*)::int AS total_orders,
-                COUNT(*) FILTER (WHERE review_status = 'pending_review' AND status != 'cancelled')::int AS pending_qr_reviews,
-                COUNT(*) FILTER (WHERE source = 'qr')::int AS qr_orders,
-                COUNT(*) FILTER (WHERE status = 'open')::int AS open_orders
-              FROM orders
-              WHERE created_at::date BETWEEN ${startDate} AND ${endDate} AND restaurant_id = ${rId}
-            `
-          : sql`
-              SELECT
-                COUNT(*)::int AS total_orders,
-                COUNT(*) FILTER (WHERE review_status = 'pending_review' AND status != 'cancelled')::int AS pending_qr_reviews,
-                COUNT(*) FILTER (WHERE source = 'qr')::int AS qr_orders,
-                COUNT(*) FILTER (WHERE status = 'open')::int AS open_orders
-              FROM orders
-              WHERE created_at::date BETWEEN ${startDate} AND ${endDate}
-            `,
-        rId
-          ? sql`SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_expenses FROM expenses WHERE expense_date BETWEEN ${startDate} AND ${endDate} AND restaurant_id = ${rId}`
-          : sql`SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_expenses FROM expenses WHERE expense_date BETWEEN ${startDate} AND ${endDate}`,
-        rId
-          ? sql`SELECT COUNT(*)::int AS total_tables, COUNT(*) FILTER (WHERE status = 'occupied')::int AS occupied_tables FROM dining_tables WHERE is_active = true AND restaurant_id = ${rId}`
-          : sql`SELECT COUNT(*)::int AS total_tables, COUNT(*) FILTER (WHERE status = 'occupied')::int AS occupied_tables FROM dining_tables WHERE is_active = true`,
+        sql`
+          SELECT COALESCE(SUM(grand_total), 0)::numeric(14,2) AS total_revenue,
+                 COUNT(*)::int AS total_bills,
+                 COALESCE(SUM(tax_amount), 0)::numeric(14,2) AS total_tax
+          FROM bills
+          WHERE status = 'paid'
+            AND bill_date BETWEEN ${startDate}::date AND ${endDate}::date
+            AND (${noRestFilter} OR restaurant_id = ${safeRestId})
+        `,
+        sql`
+          SELECT
+            COUNT(*)::int AS total_orders,
+            COUNT(*) FILTER (WHERE review_status = 'pending_review' AND status != 'cancelled')::int AS pending_qr_reviews,
+            COUNT(*) FILTER (WHERE source = 'qr')::int AS qr_orders,
+            COUNT(*) FILTER (WHERE status = 'open')::int AS open_orders
+          FROM orders
+          WHERE created_at::date BETWEEN ${startDate}::date AND ${endDate}::date
+            AND (${noRestFilter} OR restaurant_id = ${safeRestId})
+        `,
+        sql`
+          SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_expenses
+          FROM expenses
+          WHERE expense_date BETWEEN ${startDate}::date AND ${endDate}::date
+            AND (${noRestFilter} OR restaurant_id = ${safeRestId})
+        `,
+        sql`
+          SELECT COUNT(*)::int AS total_tables,
+                 COUNT(*) FILTER (WHERE status = 'occupied')::int AS occupied_tables
+          FROM dining_tables
+          WHERE is_active = true
+            AND (${noRestFilter} OR restaurant_id = ${safeRestId})
+        `,
         sql`SELECT COUNT(*)::int AS total_restaurants, COUNT(*) FILTER (WHERE is_active = true)::int AS active_restaurants FROM restaurants`,
         sql`
           SELECT r.id, r.name, r.city, r.is_active,
@@ -119,12 +126,14 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
           FROM restaurants r
           LEFT JOIN (
             SELECT restaurant_id, SUM(grand_total) AS revenue, COUNT(*) AS bill_count
-            FROM bills WHERE status = 'paid' AND bill_date BETWEEN ${startDate} AND ${endDate}
+            FROM bills
+            WHERE status = 'paid' AND bill_date BETWEEN ${startDate}::date AND ${endDate}::date
             GROUP BY restaurant_id
           ) b ON r.id = b.restaurant_id
           LEFT JOIN (
             SELECT restaurant_id, SUM(amount) AS expenses
-            FROM expenses WHERE expense_date BETWEEN ${startDate} AND ${endDate}
+            FROM expenses
+            WHERE expense_date BETWEEN ${startDate}::date AND ${endDate}::date
             GROUP BY restaurant_id
           ) e ON r.id = e.restaurant_id
           LEFT JOIN (
@@ -132,45 +141,50 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
             FROM dining_tables WHERE is_active = true
             GROUP BY restaurant_id
           ) t ON r.id = t.restaurant_id
-          WHERE (${!rId} OR r.id = ${rId})
+          WHERE (${noRestFilter} OR r.id = ${safeRestId})
           ORDER BY r.id ASC
         `,
         sql`
-          SELECT bucket,
-                 SUM(inflow)::numeric(14,2) AS inflow,
-                 SUM(outflow)::numeric(14,2) AS outflow,
-                 SUM(orders_cnt)::int AS orders_cnt
-          FROM (
-            SELECT TO_CHAR(bill_date::date, ${bucketFmt}) AS bucket,
-                   SUM(grand_total) AS inflow,
-                   0::numeric AS outflow,
-                   COUNT(*)::int AS orders_cnt
-            FROM bills
-            WHERE status = 'paid' AND bill_date BETWEEN ${startDate} AND ${endDate}
-              AND (${!rId} OR restaurant_id = ${rId})
-            GROUP BY 1
-            UNION ALL
-            SELECT TO_CHAR(expense_date::date, ${bucketFmt}) AS bucket,
-                   0::numeric AS inflow,
-                   SUM(amount) AS outflow,
-                   0::int AS orders_cnt
-            FROM expenses
-            WHERE expense_date BETWEEN ${startDate} AND ${endDate}
-              AND (${!rId} OR restaurant_id = ${rId})
-            GROUP BY 1
-          ) s
-          GROUP BY bucket
-          ORDER BY bucket ASC
+          SELECT CASE WHEN ${isDaily} THEN TO_CHAR(bill_date::timestamp, 'YYYY-MM-DD') ELSE TO_CHAR(bill_date::timestamp, 'YYYY-MM') END AS bucket,
+                 COALESCE(SUM(grand_total), 0)::numeric(14,2) AS inflow,
+                 COUNT(*)::int AS orders_cnt
+          FROM bills
+          WHERE status = 'paid'
+            AND bill_date BETWEEN ${startDate}::date AND ${endDate}::date
+            AND (${noRestFilter} OR restaurant_id = ${safeRestId})
+          GROUP BY 1
+          ORDER BY 1 ASC
         `,
         sql`
-          SELECT LOWER(COALESCE(payment_mode, 'cash')) AS mode, COALESCE(SUM(amount), 0)::numeric(14,2) AS total
+          SELECT CASE WHEN ${isDaily} THEN TO_CHAR(expense_date::timestamp, 'YYYY-MM-DD') ELSE TO_CHAR(expense_date::timestamp, 'YYYY-MM') END AS bucket,
+                 COALESCE(SUM(amount), 0)::numeric(14,2) AS outflow
+          FROM expenses
+          WHERE expense_date BETWEEN ${startDate}::date AND ${endDate}::date
+            AND (${noRestFilter} OR restaurant_id = ${safeRestId})
+          GROUP BY 1
+          ORDER BY 1 ASC
+        `,
+        sql`
+          SELECT LOWER(COALESCE(bp.payment_mode, 'cash')) AS mode, COALESCE(SUM(bp.amount), 0)::numeric(14,2) AS total
           FROM bill_payments bp
           JOIN bills b ON bp.bill_id = b.id
-          WHERE b.status = 'paid' AND b.bill_date BETWEEN ${startDate} AND ${endDate}
-            AND (${!rId} OR b.restaurant_id = ${rId})
+          WHERE b.status = 'paid'
+            AND b.bill_date BETWEEN ${startDate}::date AND ${endDate}::date
+            AND (${noRestFilter} OR b.restaurant_id = ${safeRestId})
           GROUP BY 1
         `
       ]);
+
+      const trendMap = new Map();
+      for (const b of billsTrendRows) {
+        trendMap.set(b.bucket, { bucket: b.bucket, inflow: Number(b.inflow || 0), outflow: 0, orders_cnt: Number(b.orders_cnt || 0) });
+      }
+      for (const e of expensesTrendRows) {
+        const cur = trendMap.get(e.bucket) || { bucket: e.bucket, inflow: 0, outflow: 0, orders_cnt: 0 };
+        cur.outflow = Number(e.outflow || 0);
+        trendMap.set(e.bucket, cur);
+      }
+      const trendRows = Array.from(trendMap.values()).sort((a, b) => String(a.bucket).localeCompare(String(b.bucket)));
 
       const rev = Number(billsAgg[0]?.total_revenue || 0);
       const exp = Number(expensesAgg[0]?.total_expenses || 0);
@@ -593,6 +607,12 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
     return res.status(400).json({ error: `Unknown super action: ${action}` });
   } catch (err) {
     console.error("Super API error:", err);
-    return res.status(500).json(safeErrorPayload("Superadmin operation failed", err));
+    const reason = String(err?.message || "Unknown error")
+      .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[REDACTED_DATABASE_URL]");
+    return res.status(500).json({
+      ...safeErrorPayload("Superadmin operation failed", err),
+      reason,
+      code: err?.code || undefined
+    });
   }
 });

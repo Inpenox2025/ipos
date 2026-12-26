@@ -13,6 +13,8 @@ const staticFiles = [
   "landing.js",
   "menu.html",
   "qr-menu.js",
+  "card.html",
+  "card.js",
   "robots.txt",
   "sitemap.xml",
   "site.webmanifest",

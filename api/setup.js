@@ -8,6 +8,7 @@ const { ensureNotificationsSchema } = require("../shared/notificationCenter");
 const { ensureOtpTable } = require("../shared/settingsHandler");
 const { SREE_AKSHAYA_RESTAURANT, SEED_FLOORS } = require("../shared/seedMenuData");
 const { syncPdfMenuCatalog } = require("../shared/pdfCatalogSync");
+const { ensureCustomerAndLoyaltySchema, getOrCreateLoyaltyProgram } = require("../shared/loyaltyEngine");
 
 module.exports = withRequestMonitor("setup", async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(200).end();
@@ -311,6 +312,12 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
         name VARCHAR(150) NOT NULL,
         phone VARCHAR(30) NOT NULL,
         email VARCHAR(150),
+        birthday DATE,
+        anniversary DATE,
+        address TEXT,
+        gstin VARCHAR(25),
+        tags VARCHAR(180),
+        referral_code VARCHAR(32),
         visits_count INT DEFAULT 0,
         total_spent NUMERIC(12,2) DEFAULT 0,
         last_visit_at TIMESTAMP,
@@ -536,6 +543,8 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
     }
 
     await seedDefaultRoleMenusForRestaurant(sql, seededRestaurantId);
+    await ensureCustomerAndLoyaltySchema(sql);
+    await getOrCreateLoyaltyProgram(sql, seededRestaurantId);
 
     // Sync all 11 PDF Categories, 197 Dishes & Compressed HD WebP Dish Photos in DB
     const pdfSyncStats = await syncPdfMenuCatalog(sql, seededRestaurantId, {

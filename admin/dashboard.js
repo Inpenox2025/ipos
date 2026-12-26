@@ -643,7 +643,7 @@ window.ThermalPrinter = (function () {
     win.document.close();
   }
 
-  function printThermalReceipt({ bill, items, payments, restaurant, width }) {
+  function printThermalReceipt({ bill, items, payments, restaurant, loyalty, width }) {
     const paperW = width || restaurant?.kot_printer_width || "80mm";
     const win = window.open("", "_blank", "width=440,height=740");
     if (!win) { showToast("Allow popups to print receipt.", "warning"); return; }
@@ -652,6 +652,13 @@ window.ThermalPrinter = (function () {
       ? `upi://pay?pa=${encodeURIComponent(restaurant.upi_id)}&pn=${encodeURIComponent(restaurant.name || "Restaurant")}&am=${Number(bill.grand_total).toFixed(2)}&cu=INR`
       : "";
     const qrSvg = upiStr && window.generateQRCodeSVG ? window.generateQRCodeSVG(upiStr, 110) : "";
+
+    const lc = loyalty?.card;
+    const lp = loyalty?.program || {};
+    const loyaltyPassUrl = lc && window.location?.origin
+      ? `${window.location.origin}/card.html?c=${encodeURIComponent(lc.card_code)}&t=${encodeURIComponent(lc.card_token)}`
+      : "";
+    const loyaltyQrSvg = loyaltyPassUrl && window.generateQRCodeSVG ? window.generateQRCodeSVG(loyaltyPassUrl, 108) : "";
 
     const rowsHtml = (items || []).map((it) => `
       <tr>
@@ -695,6 +702,12 @@ window.ThermalPrinter = (function () {
       <div class="line"></div>
       <div><strong>Paid (${esc(bill.payment_mode || "cash").toUpperCase()}):</strong> ₹${Number(bill.paid_amount).toFixed(2)}</div>
       ${qrSvg ? `<div class="center" style="margin-top:8px;">${qrSvg}<div style="font-size:10px;margin-top:3px;">UPI: ${esc(restaurant.upi_id)}</div></div>` : ""}
+      ${lc ? `<div class="line"></div>
+        <div class="center" style="margin-top:6px;">
+          <div style="font-size:11.5px;font-weight:900;">🎁 ${esc(lp.program_name || "ROYAL BIRYANI CLUB")}</div>
+          <div style="font-size:11px;margin:2px 0;">Stamps: <strong>${lc.stamps_count}/${lp.stamps_required || 6}</strong> ${lc.rewards_available > 0 ? `(★ ${lc.rewards_available} FREE REWARD READY!)` : ""}</div>
+          ${loyaltyQrSvg ? `${loyaltyQrSvg}<div style="font-size:9.5px;margin-top:2px;">Scan to add Loyalty Card to Apple/Google Wallet</div>` : ""}
+        </div>` : ""}
       <div class="center" style="margin-top:8px;font-size:11px;font-weight:700;">THANK YOU! VISIT AGAIN</div>
       <script>setTimeout(() => { window.print(); }, 250);</script>
     </body></html>`);
@@ -963,7 +976,7 @@ window.logout = logout;
 
 // ═══════════════ BOOTSTRAP ═══════════════
 function loadModules() {
-  const ver = "20261226_v2";
+  const ver = "20261226_v3";
   const files = [
     "/admin/modules/super-panel.js",
     "/admin/modules/analytics.js",
