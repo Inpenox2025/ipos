@@ -12,15 +12,25 @@ const requestMetricsStorage = AsyncLocalStorage
   : { getStore: () => null, run: (_store, fn) => fn() };
 
 function getConnectionString() {
-  const connectionString =
+  let connectionString =
     process.env.DATABASE_URL ||
     process.env.NEON_DATABASE_URL ||
     process.env.POSTGRES_URL ||
-    process.env.POSTGRES_URL_NON_POOLING;
+    process.env.POSTGRES_URL_NON_POOLING ||
+    "";
+  connectionString = String(connectionString).trim();
+  if (
+    (connectionString.startsWith('"') && connectionString.endsWith('"')) ||
+    (connectionString.startsWith("'") && connectionString.endsWith("'"))
+  ) {
+    connectionString = connectionString.slice(1, -1).trim();
+  }
   if (!connectionString) {
-    throw new Error(
-      "DATABASE_URL environment variable is not set. Configure DATABASE_URL in .env.local, Vercel Project Settings, or Cloudflare Secrets."
+    const err = new Error(
+      "DATABASE_URL environment variable is not set. Add DATABASE_URL in Vercel Project Settings -> Environment Variables (or Cloudflare Secrets) and redeploy."
     );
+    err.code = "MISSING_DATABASE_URL";
+    throw err;
   }
   return connectionString;
 }

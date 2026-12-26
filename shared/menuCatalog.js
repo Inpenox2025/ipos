@@ -110,38 +110,71 @@ async function ensureMenuCatalogSynced(sql, options = {}) {
       const catIdMap = new Map(existingCats.map((c) => [c.category_key, c.id]));
       const prevCatMap = new Map(existingCats.map((c) => [c.category_key, c]));
 
-      for (const c of MENU_CATEGORIES) {
+      const catsToUpsert = MENU_CATEGORIES.filter((c) => {
         const prev = prevCatMap.get(c.key);
-        if (!prev || force || prev.category_label !== c.label || prev.icon !== c.icon || Number(prev.sort_order) !== Number(c.sort)) {
-          const rows = await sql`
-            INSERT INTO menu_categories (category_key, category_label, icon, sort_order)
-            VALUES (${c.key}, ${c.label}, ${c.icon}, ${c.sort})
-            ON CONFLICT (category_key) DO UPDATE SET
-              category_label = EXCLUDED.category_label,
-              icon = EXCLUDED.icon,
-              sort_order = EXCLUDED.sort_order
-            RETURNING id
-          `;
-          if (rows[0]) catIdMap.set(c.key, rows[0].id);
-        }
+        return !prev || force || prev.category_label !== c.label || prev.icon !== c.icon || Number(prev.sort_order) !== Number(c.sort);
+      });
+
+      if (catsToUpsert.length > 0) {
+        const upsertedCats = await sql`
+          INSERT INTO menu_categories (category_key, category_label, icon, sort_order)
+          SELECT * FROM unnest(
+            ${catsToUpsert.map((c) => c.key)}::text[],
+            ${catsToUpsert.map((c) => c.label)}::text[],
+            ${catsToUpsert.map((c) => c.icon)}::text[],
+            ${catsToUpsert.map((c) => c.sort)}::int[]
+          ) AS v(category_key, category_label, icon, sort_order)
+          ON CONFLICT (category_key) DO UPDATE SET
+            category_label = EXCLUDED.category_label,
+            icon = EXCLUDED.icon,
+            sort_order = EXCLUDED.sort_order
+          RETURNING id, category_key
+        `;
+        upsertedCats.forEach((row) => catIdMap.set(row.category_key, row.id));
       }
 
       const existingMap = new Map(existingMenus.map((m) => [m.menu_key, m]));
+      const toInsert = [];
+      const toUpdate = [];
       for (const m of MENU_ITEMS) {
         const catId = catIdMap.get(m.cat) || null;
         const prev = existingMap.get(m.key);
-        if (!prev) {
-          await sql`
-            INSERT INTO menus (category_id, menu_key, menu_label, icon, sort_order)
-            VALUES (${catId}, ${m.key}, ${m.label}, ${m.icon}, ${m.sort})
-            ON CONFLICT (menu_key) DO NOTHING
-          `;
-        } else if (force || prev.category_id !== catId || prev.menu_label !== m.label || prev.icon !== m.icon) {
-          await sql`
-            UPDATE menus SET category_id = ${catId}, menu_label = ${m.label}, icon = ${m.icon}, sort_order = ${m.sort}
-            WHERE menu_key = ${m.key}
-          `;
+        if (!prev) toInsert.push({ ...m, catId });
+        else if (force || prev.category_id !== catId || prev.menu_label !== m.label || prev.icon !== m.icon) {
+          toUpdate.push({ ...m, catId });
         }
+      }
+
+      if (toInsert.length > 0) {
+        await sql`
+          INSERT INTO menus (category_id, menu_key, menu_label, icon, sort_order)
+          SELECT * FROM unnest(
+            ${toInsert.map((m) => m.catId)}::int[],
+            ${toInsert.map((m) => m.key)}::text[],
+            ${toInsert.map((m) => m.label)}::text[],
+            ${toInsert.map((m) => m.icon)}::text[],
+            ${toInsert.map((m) => m.sort)}::int[]
+          ) AS v(category_id, menu_key, menu_label, icon, sort_order)
+          ON CONFLICT (menu_key) DO NOTHING
+        `;
+      }
+
+      if (toUpdate.length > 0) {
+        await sql`
+          UPDATE menus AS m SET
+            category_id = v.category_id,
+            menu_label = v.menu_label,
+            icon = v.icon,
+            sort_order = v.sort_order
+          FROM unnest(
+            ${toUpdate.map((m) => m.key)}::text[],
+            ${toUpdate.map((m) => m.catId)}::int[],
+            ${toUpdate.map((m) => m.label)}::text[],
+            ${toUpdate.map((m) => m.icon)}::text[],
+            ${toUpdate.map((m) => m.sort)}::int[]
+          ) AS v(menu_key, category_id, menu_label, icon, sort_order)
+          WHERE m.menu_key = v.menu_key
+        `;
       }
 
       await sql`
@@ -172,30 +205,53 @@ async function seedDefaultRoleMenusForRestaurant(sql, restaurantId) {
     accountant: "Store dashboard, GST & sales reports, expenses & supplier bills"
   };
 
-  for (const [roleName, desc] of Object.entries(rolesMeta)) {
-    await sql`
-      INSERT INTO roles (restaurant_id, role_name, description, is_system)
-      VALUES (${restaurantId}, ${roleName}, ${desc}, true)
-      ON CONFLICT (role_name, restaurant_id) DO NOTHING
-    `.catch(() => {});
+  const roleEntries = Object.entries(rolesMeta);
+  await sql`
+    INSERT INTO roles (restaurant_id, role_name, description, is_system)
+    SELECT ${restaurantId}, v.role_name, v.description, true
+    FROM unnest(
+      ${roleEntries.map(([r]) => r)}::text[],
+      ${roleEntries.map(([, d]) => d)}::text[]
+    ) AS v(role_name, description)
+    ON CONFLICT (role_name, restaurant_id) DO NOTHING
+  `.catch(() => {});
 
-    const existing = await sql`
-      SELECT COUNT(*)::int AS cnt FROM role_menu_mappings
-      WHERE restaurant_id = ${restaurantId} AND LOWER(role_name) = ${roleName}
-    `.catch(() => [{ cnt: 0 }]);
+  const existingRoles = await sql`
+    SELECT DISTINCT LOWER(role_name) AS role_name FROM role_menu_mappings WHERE restaurant_id = ${restaurantId}
+  `.catch(() => []);
+  const seededSet = new Set(existingRoles.map((r) => r.role_name));
 
-    if ((existing[0]?.cnt || 0) === 0) {
-      const keys = DEFAULT_ROLE_MENU_MAP[roleName] || [];
-      for (const mk of keys) {
-        const meta = menuLookup.get(mk);
-        if (!meta) continue;
-        await sql`
-          INSERT INTO role_menu_mappings (restaurant_id, role_name, menu_key, menu_label, menu_icon)
-          VALUES (${restaurantId}, ${roleName}, ${mk}, ${meta.label}, ${meta.icon})
-          ON CONFLICT DO NOTHING
-        `.catch(() => {});
-      }
+  const mapRest = [];
+  const mapRole = [];
+  const mapKey = [];
+  const mapLabel = [];
+  const mapIcon = [];
+
+  for (const [roleName] of roleEntries) {
+    if (seededSet.has(roleName)) continue;
+    for (const mk of DEFAULT_ROLE_MENU_MAP[roleName] || []) {
+      const meta = menuLookup.get(mk);
+      if (!meta) continue;
+      mapRest.push(restaurantId);
+      mapRole.push(roleName);
+      mapKey.push(mk);
+      mapLabel.push(meta.label);
+      mapIcon.push(meta.icon);
     }
+  }
+
+  if (mapKey.length > 0) {
+    await sql`
+      INSERT INTO role_menu_mappings (restaurant_id, role_name, menu_key, menu_label, menu_icon)
+      SELECT * FROM unnest(
+        ${mapRest}::int[],
+        ${mapRole}::text[],
+        ${mapKey}::text[],
+        ${mapLabel}::text[],
+        ${mapIcon}::text[]
+      ) AS v(restaurant_id, role_name, menu_key, menu_label, menu_icon)
+      ON CONFLICT DO NOTHING
+    `.catch(() => {});
   }
 }
 

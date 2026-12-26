@@ -536,64 +536,106 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
 
     await seedDefaultRoleMenusForRestaurant(sql, seededRestaurantId);
 
-    // Seed Categories & 197 Dishes if empty for this restaurant
+    // Seed Categories & 197 Dishes in batched unnest queries
     const existingDishes = await sql`
       SELECT COUNT(*)::int AS cnt FROM menu_items WHERE restaurant_id = ${seededRestaurantId}
     `;
     let dishesSeeded = 0;
     if ((existingDishes[0]?.cnt || 0) === 0) {
-      const catIdByName = new Map();
-      for (const cat of SEED_CATEGORIES) {
-        const cRows = await sql`
-          INSERT INTO dish_categories (restaurant_id, name, icon, food_type, sort_order)
-          VALUES (${seededRestaurantId}, ${cat.name}, ${cat.icon}, ${cat.food_type}, ${cat.sort_order})
-          RETURNING id
-        `;
-        catIdByName.set(cat.name, cRows[0].id);
-      }
+      const insertedCats = await sql`
+        INSERT INTO dish_categories (restaurant_id, name, icon, food_type, sort_order)
+        SELECT ${seededRestaurantId}, v.name, v.icon, v.food_type, v.sort_order
+        FROM unnest(
+          ${SEED_CATEGORIES.map((c) => c.name)}::text[],
+          ${SEED_CATEGORIES.map((c) => c.icon)}::text[],
+          ${SEED_CATEGORIES.map((c) => c.food_type)}::text[],
+          ${SEED_CATEGORIES.map((c) => c.sort_order)}::int[]
+        ) AS v(name, icon, food_type, sort_order)
+        RETURNING id, name
+      `;
+      const catIdByName = new Map(insertedCats.map((c) => [c.name, c.id]));
 
+      const dRest = [], dCat = [], dSku = [], dName = [], dFood = [], dSpice = [], dPrice = [], dFeat = [], dSort = [];
       for (let i = 0; i < SEED_DISHES.length; i++) {
         const [catName, dishName, price, foodType, isFeatured, spiceLevel] = SEED_DISHES[i];
-        const catId = catIdByName.get(catName) || null;
-        const sku = `SAK-${String(i + 1).padStart(3, "0")}`;
-        await sql`
-          INSERT INTO menu_items (
-            restaurant_id, category_id, sku, name, food_type, spice_level,
-            price, gst_rate, prep_time_mins, is_available, is_featured, show_on_landing, sort_order
-          ) VALUES (
-            ${seededRestaurantId}, ${catId}, ${sku}, ${dishName}, ${foodType}, ${spiceLevel},
-            ${price}, 5.00, 15, true, ${Boolean(isFeatured)}, true, ${i + 1}
-          )
-        `;
-        dishesSeeded++;
+        dRest.push(seededRestaurantId);
+        dCat.push(catIdByName.get(catName) || null);
+        dSku.push(`SAK-${String(i + 1).padStart(3, "0")}`);
+        dName.push(dishName);
+        dFood.push(foodType);
+        dSpice.push(spiceLevel);
+        dPrice.push(price);
+        dFeat.push(Boolean(isFeatured));
+        dSort.push(i + 1);
       }
+      await sql`
+        INSERT INTO menu_items (
+          restaurant_id, category_id, sku, name, food_type, spice_level,
+          price, gst_rate, prep_time_mins, is_available, is_featured, show_on_landing, sort_order
+        )
+        SELECT v.restaurant_id, v.category_id, v.sku, v.name, v.food_type, v.spice_level,
+               v.price, 5.00, 15, true, v.is_featured, true, v.sort_order
+        FROM unnest(
+          ${dRest}::int[],
+          ${dCat}::int[],
+          ${dSku}::text[],
+          ${dName}::text[],
+          ${dFood}::text[],
+          ${dSpice}::text[],
+          ${dPrice}::numeric[],
+          ${dFeat}::boolean[],
+          ${dSort}::int[]
+        ) AS v(restaurant_id, category_id, sku, name, food_type, spice_level, price, is_featured, sort_order)
+      `;
+      dishesSeeded = SEED_DISHES.length;
     }
 
-    // Seed Floors & Dining Tables with QR tokens if empty
+    // Seed Floors & Dining Tables with QR tokens in batched queries
     const existingTables = await sql`
       SELECT COUNT(*)::int AS cnt FROM dining_tables WHERE restaurant_id = ${seededRestaurantId}
     `;
     let tablesSeeded = 0;
     if ((existingTables[0]?.cnt || 0) === 0) {
+      const insertedFloors = await sql`
+        INSERT INTO floors (restaurant_id, name, description, sort_order)
+        SELECT ${seededRestaurantId}, v.name, v.description, v.sort_order
+        FROM unnest(
+          ${SEED_FLOORS.map((f) => f.name)}::text[],
+          ${SEED_FLOORS.map((f) => f.description)}::text[],
+          ${SEED_FLOORS.map((f) => f.sort_order)}::int[]
+        ) AS v(name, description, sort_order)
+        RETURNING id, name
+      `;
+      const floorIdByName = new Map(insertedFloors.map((f) => [f.name, f.id]));
+      const tRest = [], tFloor = [], tCode = [], tName = [], tCap = [], tShape = [], tToken = [];
       for (const f of SEED_FLOORS) {
-        const fRows = await sql`
-          INSERT INTO floors (restaurant_id, name, description, sort_order)
-          VALUES (${seededRestaurantId}, ${f.name}, ${f.description}, ${f.sort_order})
-          RETURNING id
-        `;
-        const floorId = fRows[0].id;
+        const fid = floorIdByName.get(f.name);
         for (const t of f.tables) {
-          const qrToken = generateRandomToken(12);
-          await sql`
-            INSERT INTO dining_tables (
-              restaurant_id, floor_id, table_code, table_name, capacity, shape, status, qr_token
-            ) VALUES (
-              ${seededRestaurantId}, ${floorId}, ${t.code}, ${t.name}, ${t.capacity}, ${t.shape}, 'available', ${qrToken}
-            )
-          `;
-          tablesSeeded++;
+          tRest.push(seededRestaurantId);
+          tFloor.push(fid);
+          tCode.push(t.code);
+          tName.push(t.name);
+          tCap.push(t.capacity);
+          tShape.push(t.shape);
+          tToken.push(generateRandomToken(12));
         }
       }
+      await sql`
+        INSERT INTO dining_tables (
+          restaurant_id, floor_id, table_code, table_name, capacity, shape, status, qr_token
+        )
+        SELECT v.restaurant_id, v.floor_id, v.table_code, v.table_name, v.capacity, v.shape, 'available', v.qr_token
+        FROM unnest(
+          ${tRest}::int[],
+          ${tFloor}::int[],
+          ${tCode}::text[],
+          ${tName}::text[],
+          ${tCap}::int[],
+          ${tShape}::text[],
+          ${tToken}::text[]
+        ) AS v(restaurant_id, floor_id, table_code, table_name, capacity, shape, qr_token)
+      `;
+      tablesSeeded = tCode.length;
     }
 
     // Seed Initial Users if users table is empty
@@ -607,21 +649,37 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
         { username: "waiter1", full_name: "Captain Waiter", pass: "Waiter@123", role: "waiter", restId: seededRestaurantId, email: "waiter@sreeakshayainn.in", phone: "9553328899" },
         { username: "kitchen1", full_name: "Head Chef (KOT)", pass: "Kitchen@123", role: "kitchen", restId: seededRestaurantId, email: "kitchen@sreeakshayainn.in", phone: "9553328899" }
       ];
-      for (const acc of seedAccounts) {
-        let staffId = null;
-        if (acc.restId) {
-          const sRows = await sql`
-            INSERT INTO staff (restaurant_id, staff_code, full_name, role_title, phone, email)
-            VALUES (${acc.restId}, ${acc.username.toUpperCase()}, ${acc.full_name}, ${acc.role}, ${acc.phone}, ${acc.email})
-            RETURNING id
-          `;
-          staffId = sRows[0].id;
-        }
-        await sql`
-          INSERT INTO users (restaurant_id, staff_id, username, full_name, password_hash, email, phone, role, is_active)
-          VALUES (${acc.restId}, ${staffId}, ${acc.username}, ${acc.full_name}, ${hashPassword(acc.pass)}, ${acc.email}, ${acc.phone}, ${acc.role}, true)
-        `;
-      }
+      const staffAccs = seedAccounts.filter((a) => a.restId);
+      const insertedStaff = staffAccs.length > 0
+        ? await sql`
+          INSERT INTO staff (restaurant_id, staff_code, full_name, role_title, phone, email)
+          SELECT * FROM unnest(
+            ${staffAccs.map((a) => a.restId)}::int[],
+            ${staffAccs.map((a) => a.username.toUpperCase())}::text[],
+            ${staffAccs.map((a) => a.full_name)}::text[],
+            ${staffAccs.map((a) => a.role)}::text[],
+            ${staffAccs.map((a) => a.phone)}::text[],
+            ${staffAccs.map((a) => a.email)}::text[]
+          ) AS v(restaurant_id, staff_code, full_name, role_title, phone, email)
+          RETURNING id, staff_code
+        `
+        : [];
+      const staffIdByCode = new Map(insertedStaff.map((s) => [s.staff_code, s.id]));
+
+      await sql`
+        INSERT INTO users (restaurant_id, staff_id, username, full_name, password_hash, email, phone, role, is_active)
+        SELECT v.restaurant_id, v.staff_id, v.username, v.full_name, v.password_hash, v.email, v.phone, v.role, true
+        FROM unnest(
+          ${seedAccounts.map((a) => a.restId)}::int[],
+          ${seedAccounts.map((a) => (a.restId ? staffIdByCode.get(a.username.toUpperCase()) || null : null))}::int[],
+          ${seedAccounts.map((a) => a.username)}::text[],
+          ${seedAccounts.map((a) => a.full_name)}::text[],
+          ${seedAccounts.map((a) => hashPassword(a.pass))}::text[],
+          ${seedAccounts.map((a) => a.email)}::text[],
+          ${seedAccounts.map((a) => a.phone)}::text[],
+          ${seedAccounts.map((a) => a.role)}::text[]
+        ) AS v(restaurant_id, staff_id, username, full_name, password_hash, email, phone, role)
+      `;
       usersSeeded = true;
     }
 
@@ -637,6 +695,13 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
     });
   } catch (error) {
     console.error("Setup error:", error);
-    return res.status(500).json(safeErrorPayload("Database setup failed", error));
+    const rawMsg = String(error?.message || "Unknown setup error")
+      .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi, "[REDACTED_DATABASE_URL]");
+    return res.status(500).json({
+      ...safeErrorPayload("Database setup failed", error),
+      error: `Database setup failed: ${rawMsg}`,
+      reason: rawMsg,
+      code: error?.code || undefined
+    });
   }
 });

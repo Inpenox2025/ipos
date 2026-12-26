@@ -77,15 +77,16 @@ async function ensureAuditLogsSchema(sql) {
 
 async function ensureAuditColumnsForTables(sql, _tag, tables = []) {
   if (!sql || !Array.isArray(tables)) return;
-  for (const tbl of tables) {
-    if (!AUDITED_TABLES.has(tbl) || ensuredTables.has(tbl)) continue;
-    try {
-      await sql.unsafe(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS modified_by INT`);
-      await sql.unsafe(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS modified_by_name VARCHAR(150)`);
-      await sql.unsafe(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS modified_at TIMESTAMP DEFAULT NOW()`);
-      ensuredTables.add(tbl);
-    } catch (_) {}
-  }
+  const pending = tables.filter((tbl) => AUDITED_TABLES.has(tbl) && !ensuredTables.has(tbl));
+  if (pending.length === 0) return;
+  await Promise.all(
+    pending.map(async (tbl) => {
+      try {
+        await sql.unsafe(`ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS modified_by INT, ADD COLUMN IF NOT EXISTS modified_by_name VARCHAR(150), ADD COLUMN IF NOT EXISTS modified_at TIMESTAMP DEFAULT NOW()`);
+        ensuredTables.add(tbl);
+      } catch (_) {}
+    })
+  );
 }
 
 async function inspectAndStampSqlMutation(_baseSql, store, queryText, res) {
@@ -105,22 +106,27 @@ async function flushRequestAuditLog(baseSql, store) {
     await ensureAuditLogsSchema(baseSql);
     const a = store.audit;
     const primary = a.mutations[a.mutations.length - 1];
-    await baseSql.query(
-      `INSERT INTO audit_logs (restaurant_id, user_id, username, user_full_name, action, module, entity, record_id, new_value_json, ip_address)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-      [
-        a.restaurantId || null,
-        a.actorId || null,
-        a.actorUsername || "system",
-        a.actorName || "system",
-        a.action || a.method || "mutate",
-        a.module || "api",
-        primary.table || null,
-        primary.recordId || null,
-        a.payloadSummary || "{}",
-        a.ip || "unknown"
-      ]
-    );
+    const query = `INSERT INTO audit_logs (restaurant_id, user_id, username, user_full_name, action, module, entity, record_id, new_value_json, ip_address)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`;
+    const params = [
+      a.restaurantId || null,
+      a.actorId || null,
+      a.actorUsername || "system",
+      a.actorName || "system",
+      a.action || a.method || "mutate",
+      a.module || "api",
+      primary.table || null,
+      primary.recordId || null,
+      a.payloadSummary || "{}",
+      a.ip || "unknown"
+    ];
+    if (typeof baseSql.query === "function") {
+      await baseSql.query(query, params);
+    } else if (typeof baseSql.unsafe === "function") {
+      await baseSql.unsafe(query, params);
+    } else {
+      await baseSql(query, params);
+    }
   } catch (_) {}
 }
 

@@ -200,6 +200,127 @@ async function run() {
   });
   console.log("   OK (9/9 APIs, Express static guards, SQLi protection & Cloudflare parity verified)");
 
+  console.log("9. Verifying /api/setup batched queries, missing/quoted DATABASE_URL & redaction...");
+  const setupHandler = require("../api/setup");
+  const invokeSetupMock = async () => {
+    const headers = {};
+    let statusCode = 200;
+    let payload = null;
+    const req = {
+      method: "POST",
+      url: "/api/setup",
+      headers: {},
+      query: {},
+      body: {},
+      socket: { remoteAddress: "127.0.0.1" }
+    };
+    const res = {
+      setHeader(k, v) { headers[String(k).toLowerCase()] = v; },
+      getHeader(k) { return headers[String(k).toLowerCase()]; },
+      status(code) { statusCode = code; return res; },
+      json(obj) { payload = obj; return res; },
+      send(body) { payload = body; return res; },
+      end() { return res; }
+    };
+    await setupHandler(req, res);
+    return { statusCode, payload };
+  };
+
+  const savedEnv = {
+    DATABASE_URL: process.env.DATABASE_URL,
+    NEON_DATABASE_URL: process.env.NEON_DATABASE_URL,
+    POSTGRES_URL: process.env.POSTGRES_URL,
+    POSTGRES_URL_NON_POOLING: process.env.POSTGRES_URL_NON_POOLING,
+    VERCEL: process.env.VERCEL
+  };
+  const origFetch = globalThis.fetch;
+  try {
+    // 9a. Missing DATABASE_URL under VERCEL=1 must still return clear diagnostic error/code
+    delete process.env.DATABASE_URL;
+    delete process.env.NEON_DATABASE_URL;
+    delete process.env.POSTGRES_URL;
+    delete process.env.POSTGRES_URL_NON_POOLING;
+    process.env.VERCEL = "1";
+
+    const missingRes = await invokeSetupMock();
+    assert.strictEqual(missingRes.statusCode, 500);
+    assert.strictEqual(missingRes.payload?.code, "MISSING_DATABASE_URL");
+    assert(String(missingRes.payload?.error || "").includes("DATABASE_URL"), "Error message must mention DATABASE_URL");
+    assert(String(missingRes.payload?.reason || "").includes("DATABASE_URL"), "Reason must mention DATABASE_URL");
+
+    // 9b. Redact accidental Postgres URLs inside error reasons
+    process.env.DATABASE_URL = "postgres://user:pass@ep-mock.neon.tech/neondb?sslmode=require";
+    globalThis.fetch = async () => {
+      throw new Error("connect ECONNREFUSED postgres://admin:supersecret@ep-mock.neon.tech/neondb");
+    };
+    const redactRes = await invokeSetupMock();
+    assert.strictEqual(redactRes.statusCode, 500);
+    assert(!String(redactRes.payload?.error || "").includes("supersecret"), "Must redact secret credentials from error");
+    assert(String(redactRes.payload?.reason || "").includes("[REDACTED_DATABASE_URL]"), "Must substitute [REDACTED_DATABASE_URL]");
+
+    // 9c. Quoted DATABASE_URL + batched Neon dry-run (must be < 100 queries, seeding 197 dishes & 13 tables)
+    process.env.DATABASE_URL = '"postgres://user:pass@ep-mock.neon.tech/neondb?sslmode=require"';
+    let queryCount = 0;
+    globalThis.fetch = async (_url, opts) => {
+      queryCount += 1;
+      const body = JSON.parse(opts?.body || "{}");
+      const q = String(body.query || "");
+      const params = Array.isArray(body.params) ? body.params : [];
+
+      let fields = [];
+      let rows = [];
+      if (/INSERT INTO menu_categories[\s\S]*RETURNING id, category_key/i.test(q)) {
+        const keys = Array.isArray(params[0]) ? params[0] : [];
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "category_key", dataTypeID: 25 }];
+        rows = keys.map((k, idx) => [String(idx + 1), String(k)]);
+      } else if (/SELECT id FROM restaurants ORDER BY id ASC LIMIT 1/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }];
+        rows = [];
+      } else if (/INSERT INTO restaurants[\s\S]*RETURNING id/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }];
+        rows = [["1"]];
+      } else if (/SELECT COUNT\(\*\)::int AS cnt FROM (users|menu_items|dining_tables)/i.test(q)) {
+        fields = [{ name: "cnt", dataTypeID: 23 }];
+        rows = [["0"]];
+      } else if (/INSERT INTO dish_categories[\s\S]*RETURNING id, name/i.test(q)) {
+        const names = Array.isArray(params[1]) ? params[1] : [];
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }];
+        rows = names.map((n, idx) => [String(idx + 1), String(n)]);
+      } else if (/INSERT INTO floors[\s\S]*RETURNING id, name/i.test(q)) {
+        const names = Array.isArray(params[1]) ? params[1] : [];
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }];
+        rows = names.map((n, idx) => [String(idx + 1), String(n)]);
+      } else if (/INSERT INTO staff[\s\S]*RETURNING id, staff_code/i.test(q)) {
+        const codes = Array.isArray(params[1]) ? params[1] : [];
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "staff_code", dataTypeID: 25 }];
+        rows = codes.map((c, idx) => [String(idx + 1), String(c)]);
+      } else if (/INSERT INTO staff[\s\S]*RETURNING id/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }];
+        rows = [["1"]];
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ fields, rows })
+      };
+    };
+
+    const okRes = await invokeSetupMock();
+    assert.strictEqual(okRes.statusCode, 200, `Expected 200 from setup, got ${okRes.statusCode}: ${JSON.stringify(okRes.payload)}`);
+    assert.strictEqual(okRes.payload?.success, true);
+    assert.strictEqual(okRes.payload?.dishes_seeded, SEED_DISHES.length);
+    assert.strictEqual(okRes.payload?.tables_seeded, 13);
+    assert.strictEqual(okRes.payload?.users_seeded, true);
+    assert(queryCount < 100, `Expected < 100 batched queries for /api/setup, got ${queryCount}`);
+    console.log(`   OK (/api/setup fresh seed completed in ${queryCount} batched queries, missing-env & redaction verified)`);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+
   console.log("\nALL CHECKS PASSED!");
 }
 
