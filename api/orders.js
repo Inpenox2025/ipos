@@ -1,11 +1,20 @@
 const { getSQL } = require("../shared/db");
 const { extractAuthToken, verifySessionToken } = require("../shared/authSession");
 const { parsePaginationParams, buildPaginationMeta } = require("../shared/pagination");
-const { toSafeInt, generateRandomToken, canAccessRestaurant, resolveTargetRestaurantId, isSuperadminUser, safeErrorPayload } = require("../shared/sqlSafety");
+const { toSafeInt, toSafeNum, generateRandomToken, canAccessRestaurant, resolveTargetRestaurantId, isSuperadminUser, safeErrorPayload } = require("../shared/sqlSafety");
 const { withRequestMonitor } = require("../shared/securityMonitor");
 const { MODULE_AUDIT_TABLES, ensureAuditColumnsForTables, formatActorDisplayName } = require("../shared/auditTrail");
 const { safeEmitNotification } = require("../shared/notificationCenter");
 const { ensureCustomerAndLoyaltySchema, upsertCustomerProfile, getOrCreateLoyaltyCard, getOrCreateLoyaltyProgram } = require("../shared/loyaltyEngine");
+const {
+  ensureAggregatorSchema,
+  getOrCreateAggregatorConfig,
+  verifyAggregatorSignature,
+  mapPlatformStatusLabel,
+  appendHistoryEntry,
+  logWebhookEvent,
+  pushRemoteAggregatorStatus
+} = require("../shared/aggregatorEngine");
 
 let orderBatchColEnsured = false;
 async function ensureOrderBatchColumn(sql) {
@@ -170,6 +179,275 @@ async function recalculateOrderTotals(sql, orderId, serviceChargePct = 0) {
     WHERE id = ${orderId}
   `;
   return { subtotal, taxAmt, svcCharge, grandTotal };
+}
+
+async function fireKotForPendingItems(sql, {
+  restaurantId,
+  orderId,
+  tableId = null,
+  tableCode = "COUNTER",
+  floorName = "Main",
+  orderType = "dine_in",
+  waiterName = "POS",
+  notes = null,
+  userId = null
+}) {
+  const pendingItems = await sql`
+    SELECT * FROM order_items
+    WHERE order_id = ${orderId} AND sent_to_kot = false AND review_state != 'rejected'
+    ORDER BY id ASC
+  `;
+  if (!pendingItems.length) return null;
+
+  const existingKots = await sql`SELECT COUNT(*)::int AS cnt FROM kot_tickets WHERE order_id = ${orderId}`;
+  const roundNo = (existingKots[0]?.cnt || 0) + 1;
+  const kotNumber = await nextSequence(sql, restaurantId, "kot", "KOT-");
+
+  const kRows = await sql`
+    INSERT INTO kot_tickets (
+      restaurant_id, order_id, kot_number, round_no, table_id, table_code, floor_name,
+      order_type, waiter_name, notes, status, created_by
+    ) VALUES (
+      ${restaurantId}, ${orderId}, ${kotNumber}, ${roundNo}, ${tableId},
+      ${tableCode || "COUNTER"}, ${floorName || "Main"},
+      ${orderType || "dine_in"}, ${waiterName || "POS"},
+      ${notes || null}, 'pending', ${userId}
+    )
+    RETURNING *
+  `;
+  const kot = kRows[0];
+  const kotItems = [];
+  for (const oi of pendingItems) {
+    const ki = await sql`
+      INSERT INTO kot_items (kot_id, order_item_id, item_name, food_type, variant, quantity, notes, status)
+      VALUES (${kot.id}, ${oi.id}, ${oi.item_name}, ${oi.food_type}, ${oi.variant}, ${oi.quantity}, ${oi.notes}, 'pending')
+      RETURNING *
+    `;
+    kotItems.push(ki[0]);
+    await sql`UPDATE order_items SET sent_to_kot = true, kot_id = ${kot.id}, review_state = 'approved' WHERE id = ${oi.id}`;
+  }
+  return { kot, kotItems };
+}
+
+async function upsertIncomingAggregatorOrder(sql, {
+  restId,
+  platform,
+  payload = {},
+  isSimulation = false,
+  actorId = null,
+  actorName = null
+}) {
+  await ensureAggregatorSchema(sql);
+  const cfg = await getOrCreateAggregatorConfig(sql, restId);
+  const cleanPlatform = platform === "swiggy" ? "swiggy" : "zomato";
+  const extId = String(
+    payload.external_order_id || payload.order_id || payload.id ||
+    `${cleanPlatform === "swiggy" ? "SWG" : "ZOM"}-${Date.now().toString().slice(-6)}`
+  ).trim().slice(0, 120);
+  const shortCode = String(payload.short_code || payload.external_short_code || extId.slice(-4)).trim().slice(0, 40);
+
+  const existing = await sql`
+    SELECT * FROM aggregator_orders
+    WHERE restaurant_id = ${restId} AND platform = ${cleanPlatform} AND external_order_id = ${extId}
+    LIMIT 1
+  `;
+
+  if (existing.length > 0) {
+    const cur = existing[0];
+    const nextStRaw = String(payload.status || payload.event || "").toLowerCase();
+    const statusMap = {
+      accepted: "accepted",
+      preparing: "preparing",
+      food_ready: "ready_for_pickup",
+      ready: "ready_for_pickup",
+      ready_for_pickup: "ready_for_pickup",
+      rider_assigned: cur.aggregator_status === "placed" ? "accepted" : cur.aggregator_status,
+      rider_arrived: cur.aggregator_status,
+      picked_up: "dispatched",
+      dispatched: "dispatched",
+      delivered: "delivered",
+      cancelled: "cancelled",
+      rejected: "rejected"
+    };
+    const nextStatus = statusMap[nextStRaw] || cur.aggregator_status;
+    const riderName = payload.rider_name ? String(payload.rider_name).slice(0, 120) : cur.rider_name;
+    const riderPhone = payload.rider_phone ? String(payload.rider_phone).slice(0, 30) : cur.rider_phone;
+    const riderOtp = payload.rider_otp ? String(payload.rider_otp).slice(0, 20) : cur.rider_otp;
+    const nextHist = appendHistoryEntry(
+      cur.status_history_json,
+      nextStatus,
+      payload.note || `Webhook: ${nextStRaw || "rider_update"}${riderName ? ` (Rider: ${riderName})` : ""}`,
+      cleanPlatform
+    );
+
+    const updatedAgg = await sql`
+      UPDATE aggregator_orders
+      SET aggregator_status = ${nextStatus},
+          rider_name = ${riderName},
+          rider_phone = ${riderPhone},
+          rider_otp = ${riderOtp},
+          status_history_json = ${nextHist},
+          synced_at = NOW(),
+          updated_at = NOW()
+      WHERE id = ${cur.id}
+      RETURNING *
+    `;
+
+    if (cur.order_id && (nextStatus === "cancelled" || nextStatus === "rejected")) {
+      await sql`UPDATE orders SET status = 'cancelled', rejection_reason = ${payload.rejection_reason || `Cancelled via ${cleanPlatform}`} WHERE id = ${cur.order_id}`;
+      await sql`UPDATE kot_tickets SET status = 'cancelled' WHERE order_id = ${cur.order_id}`;
+    } else if (cur.order_id && nextStatus === "delivered") {
+      await sql`UPDATE orders SET status = 'completed', payment_status = 'paid', completed_at = COALESCE(completed_at, NOW()) WHERE id = ${cur.order_id}`;
+      await sql`UPDATE kot_tickets SET status = 'served', served_at = COALESCE(served_at, NOW()) WHERE order_id = ${cur.order_id} AND status != 'cancelled'`;
+    }
+
+    return { created: false, aggregator_order: updatedAgg[0], order_id: cur.order_id };
+  }
+
+  const rawItems = Array.isArray(payload.items) ? payload.items : [];
+  if (!rawItems.length) {
+    const err = new Error("Order payload must include at least one item.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const dbDishes = await sql`
+    SELECT id, name, food_type, price, gst_rate
+    FROM menu_items
+    WHERE restaurant_id = ${restId} AND is_active = true
+  `;
+  const byId = new Map(dbDishes.map((d) => [d.id, d]));
+  const byLower = new Map(dbDishes.map((d) => [String(d.name || "").trim().toLowerCase(), d]));
+
+  const lines = [];
+  let subtotal = 0;
+  let taxAmt = 0;
+  for (const rIt of rawItems) {
+    const qty = Math.max(1, Math.min(50, toSafeInt(rIt.quantity, 1)));
+    const matched = byId.get(toSafeInt(rIt.menu_item_id || rIt.id)) || byLower.get(String(rIt.name || rIt.item_name || "").trim().toLowerCase()) || null;
+    const itemName = String(rIt.name || rIt.item_name || matched?.name || "Menu Item").trim().slice(0, 180);
+    const unitPrice = rIt.unit_price !== undefined ? Math.max(0, toSafeNum(rIt.unit_price, 0)) : rIt.price !== undefined ? Math.max(0, toSafeNum(rIt.price, 0)) : Number(matched?.price || 0);
+    const gstRate = matched?.gst_rate !== undefined ? Number(matched.gst_rate) : 5;
+    const lineTotal = Math.round(unitPrice * qty * 100) / 100;
+    subtotal += lineTotal;
+    taxAmt += (lineTotal * gstRate) / 100;
+    lines.push({
+      menu_item_id: matched?.id || null,
+      item_name: itemName,
+      food_type: matched?.food_type || rIt.food_type || "veg",
+      variant: String(rIt.variant || "Regular").slice(0, 30),
+      quantity: qty,
+      unit_price: unitPrice,
+      gst_rate: gstRate,
+      line_total: lineTotal,
+      notes: rIt.notes ? String(rIt.notes).slice(0, 200) : null
+    });
+  }
+
+  subtotal = Math.round(subtotal * 100) / 100;
+  taxAmt = Math.round(taxAmt * 100) / 100;
+  const packCharge = Math.max(0, toSafeNum(payload.packaging_charge, 0));
+  const aggDisc = Math.max(0, toSafeNum(payload.aggregator_discount || payload.discount_amount, 0));
+  const grandTotal = payload.grand_total !== undefined
+    ? Math.max(0, toSafeNum(payload.grand_total, 0))
+    : Math.max(0, Math.round(subtotal + taxAmt + packCharge - aggDisc));
+
+  const commPct = Number(cleanPlatform === "swiggy" ? cfg.swiggy_commission_pct : cfg.zomato_commission_pct) || 22;
+  const commissionAmt = Math.round((subtotal * commPct) / 100 * 100) / 100;
+  const netPayout = Math.max(0, Math.round((grandTotal - commissionAmt) * 100) / 100);
+
+  const autoAccept = cleanPlatform === "swiggy" ? Boolean(cfg.swiggy_auto_accept) : Boolean(cfg.zomato_auto_accept);
+  const initialStatus = autoAccept ? "accepted" : "placed";
+  const orderPrefix = cleanPlatform === "swiggy" ? "SWG-" : "ZOM-";
+  const orderNumber = await nextSequence(sql, restId, "order", orderPrefix);
+  const trackingToken = generateRandomToken(10);
+
+  const custName = String(payload.customer_name || `${cleanPlatform.toUpperCase()} Guest`).trim().slice(0, 140);
+  const custPhone = payload.customer_phone ? String(payload.customer_phone).trim().slice(0, 30) : null;
+  const prepMins = Math.max(5, Math.min(90, toSafeInt(payload.prep_time_mins, 20)));
+  const deliveryAddr = payload.delivery_address ? String(payload.delivery_address).trim().slice(0, 400) : null;
+
+  const ordRows = await sql`
+    INSERT INTO orders (
+      restaurant_id, order_number, tracking_token, customer_name, customer_phone,
+      order_type, source, review_status, status, payment_status,
+      waiter_name, notes, subtotal, tax_amount, discount_amount, service_charge, grand_total, created_by
+    ) VALUES (
+      ${restId}, ${orderNumber}, ${trackingToken}, ${custName}, ${custPhone},
+      'delivery', ${cleanPlatform}, ${autoAccept ? "approved" : "pending_review"},
+      'open', ${payload.prepaid === false ? "unpaid" : "paid"},
+      ${actorName || cleanPlatform.toUpperCase()}, ${payload.notes || null},
+      ${subtotal}, ${taxAmt}, ${aggDisc}, ${packCharge}, ${grandTotal}, ${toSafeInt(actorId)}
+    )
+    RETURNING *
+  `;
+  const ord = ordRows[0];
+
+  for (const ln of lines) {
+    await sql`
+      INSERT INTO order_items (
+        order_id, menu_item_id, item_name, food_type, variant, quantity,
+        unit_price, gst_rate, line_total, notes, sent_to_kot, batch_source, review_state
+      ) VALUES (
+        ${ord.id}, ${ln.menu_item_id}, ${ln.item_name}, ${ln.food_type}, ${ln.variant},
+        ${ln.quantity}, ${ln.unit_price}, ${ln.gst_rate}, ${ln.line_total}, ${ln.notes},
+        false, ${cleanPlatform}, ${autoAccept ? "approved" : "pending"}
+      )
+    `;
+  }
+
+  let kot = null;
+  if (autoAccept) {
+    const fired = await fireKotForPendingItems(sql, {
+      restaurantId: restId,
+      orderId: ord.id,
+      tableCode: `${cleanPlatform.toUpperCase()} #${shortCode}`,
+      floorName: "Online Delivery",
+      orderType: "delivery",
+      waiterName: `${cleanPlatform.toUpperCase()} Auto`,
+      notes: payload.notes || null,
+      userId: toSafeInt(actorId)
+    });
+    kot = fired?.kot || null;
+  }
+
+  const initHist = appendHistoryEntry(
+    "[]",
+    initialStatus,
+    autoAccept ? `Order received via ${cleanPlatform} & Auto-Accepted (KOT fired)` : `New order received via ${cleanPlatform} webhook`,
+    actorName || cleanPlatform
+  );
+
+  const aggRows = await sql`
+    INSERT INTO aggregator_orders (
+      restaurant_id, order_id, platform, external_order_id, external_short_code,
+      aggregator_status, rider_name, rider_phone, rider_otp, prep_time_mins,
+      delivery_address, packaging_charge, aggregator_discount, commission_amount, net_payout,
+      raw_payload_json, status_history_json, synced_at
+    ) VALUES (
+      ${restId}, ${ord.id}, ${cleanPlatform}, ${extId}, ${shortCode},
+      ${initialStatus}, ${payload.rider_name || null}, ${payload.rider_phone || null},
+      ${payload.rider_otp || null}, ${prepMins}, ${deliveryAddr},
+      ${packCharge}, ${aggDisc}, ${commissionAmt}, ${netPayout},
+      ${JSON.stringify(payload).slice(0, 8000)}, ${initHist}, NOW()
+    )
+    RETURNING *
+  `;
+
+  await safeEmitNotification(sql, {
+    restaurantId: restId,
+    priority: "high",
+    module: "pos",
+    category: "aggregator_order",
+    icon: cleanPlatform === "swiggy" ? "🧡" : "🔴",
+    title: `${isSimulation ? "[Test] " : ""}New ${cleanPlatform.toUpperCase()} Order #${shortCode} (₹${grandTotal})`,
+    message: `${custName} • ${lines.length} dish(es)${autoAccept ? " • Auto-KOT sent" : " • Tap to Accept & Fire KOT"}`,
+    targetRoute: "pos_aggregators",
+    referenceType: "aggregator_orders",
+    referenceId: aggRows[0].id
+  });
+
+  return { created: true, aggregator_order: aggRows[0], order: ord, kot };
 }
 
 module.exports = withRequestMonitor("orders", async function handler(req, res) {
@@ -683,6 +961,70 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
       });
     }
 
+    // PUBLIC ZOMATO & SWIGGY WEBHOOK RECEIVER (PER RESTAURANT)
+    if (action === "aggregator-webhook") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      await ensureAggregatorSchema(sql);
+      const b = req.body || {};
+      const platform = String(req.query.platform || b.platform || "zomato").trim().toLowerCase();
+      if (!["zomato", "swiggy"].includes(platform)) {
+        return res.status(400).json({ error: "Invalid aggregator platform. Use zomato or swiggy." });
+      }
+
+      let targetRestId = toSafeInt(req.query.r || req.query.restaurant_id || b.restaurant_id);
+      if (!targetRestId && (b.outlet_id || b.res_id || b.restaurant_external_id)) {
+        const extOutId = String(b.outlet_id || b.res_id || b.restaurant_external_id).trim();
+        const cfgMatch = platform === "swiggy"
+          ? await sql`SELECT restaurant_id FROM restaurant_aggregator_configs WHERE swiggy_restaurant_id = ${extOutId} LIMIT 1`
+          : await sql`SELECT restaurant_id FROM restaurant_aggregator_configs WHERE zomato_restaurant_id = ${extOutId} LIMIT 1`;
+        if (cfgMatch.length) targetRestId = cfgMatch[0].restaurant_id;
+      }
+      if (!targetRestId) targetRestId = 1;
+
+      const cfg = await getOrCreateAggregatorConfig(sql, targetRestId);
+      const isEnabled = platform === "swiggy" ? Boolean(cfg.swiggy_enabled) : Boolean(cfg.zomato_enabled);
+      if (!isEnabled) {
+        await logWebhookEvent(sql, {
+          restaurantId: targetRestId, platform, direction: "inbound",
+          eventType: "rejected_disabled", externalOrderId: b.external_order_id || b.order_id,
+          httpStatus: 403, payloadPreview: JSON.stringify(b),
+          responseNote: `${platform.toUpperCase()} integration disabled for restaurant #${targetRestId}`
+        });
+        return res.status(403).json({ error: `${platform.toUpperCase()} integration is disabled for this restaurant.` });
+      }
+
+      const expectedSecret = platform === "swiggy" ? cfg.swiggy_webhook_secret : cfg.zomato_webhook_secret;
+      const providedSecret = req.headers?.["x-webhook-secret"] || req.query?.secret || b.secret || "";
+      const providedHmac = req.headers?.["x-zomato-signature"] || req.headers?.["x-swiggy-signature"] || req.headers?.["x-webhook-signature"] || "";
+      if (!verifyAggregatorSignature({ providedSecret, providedHmac, expectedSecret, bodyObj: b })) {
+        await logWebhookEvent(sql, {
+          restaurantId: targetRestId, platform, direction: "inbound",
+          eventType: "auth_failed", externalOrderId: b.external_order_id || b.order_id,
+          httpStatus: 401, payloadPreview: JSON.stringify(b),
+          responseNote: "Invalid webhook secret or HMAC signature"
+        });
+        return res.status(401).json({ error: "Invalid webhook signature or secret" });
+      }
+
+      const result = await upsertIncomingAggregatorOrder(sql, { restId: targetRestId, platform, payload: b });
+      await logWebhookEvent(sql, {
+        restaurantId: targetRestId, platform, direction: "inbound",
+        eventType: result.created ? "order_created" : "order_updated",
+        externalOrderId: result.aggregator_order?.external_order_id,
+        httpStatus: 200, payloadPreview: JSON.stringify(b),
+        responseNote: `${result.created ? "Created" : "Updated"} iPOS order (${mapPlatformStatusLabel(result.aggregator_order?.aggregator_status)})`
+      });
+
+      return res.status(200).json({
+        success: true,
+        created: result.created,
+        order_id: result.order?.id || result.order_id,
+        external_order_id: result.aggregator_order?.external_order_id,
+        aggregator_status: result.aggregator_order?.aggregator_status,
+        kot_number: result.kot?.kot_number || null
+      });
+    }
+
     // ═══════════════ AUTHENTICATED STAFF / POS / KOT ROUTES ═══════════════
     if (!extractAuthToken(req)) return res.status(401).json({ error: "Unauthorized. Please login." });
     const user = await verifySessionToken(req, sql);
@@ -757,6 +1099,7 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
         WHERE (${!restId} OR o.restaurant_id = ${restId})
           AND o.status = 'open'
           AND o.review_status = 'pending_review'
+          AND COALESCE(o.source, 'qr') NOT IN ('zomato', 'swiggy')
         ORDER BY o.created_at ASC
       `;
       const orderIds = orders.map((o) => o.id);
@@ -1189,6 +1532,7 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
       if (!id) return res.status(400).json({ error: "Order ID required" });
       const rows = await sql`SELECT * FROM orders WHERE id = ${id} LIMIT 1`;
       if (!rows.length) return res.status(404).json({ error: "Order not found" });
+      if (!rows.length) return res.status(404).json({ error: "Order not found" });
       if (!(await canAccessRestaurant(sql, user, rows[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
       if (rows[0].payment_status === "paid") return res.status(400).json({ error: "Paid orders cannot be cancelled" });
 
@@ -1203,9 +1547,349 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
       return res.status(200).json({ success: true, message: "Order cancelled and table freed" });
     }
 
+    // ═══════════════ ZOMATO & SWIGGY AGGREGATOR INTEGRATION ═══════════════
+    if (action === "aggregator-config-get") {
+      await ensureAggregatorSchema(sql);
+      const targetRest = isSuper ? (toSafeInt(req.query.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
+      if (!(await canAccessRestaurant(sql, user, targetRest))) return res.status(403).json({ error: "Access denied" });
+      const [config, rRows] = await Promise.all([
+        getOrCreateAggregatorConfig(sql, targetRest),
+        sql`SELECT id, name, city FROM restaurants WHERE id = ${targetRest} LIMIT 1`
+      ]);
+      const proto = String(req.headers?.["x-forwarded-proto"] || "https");
+      const host = String(req.headers?.host || "");
+      const origin = host ? `${proto}://${host}` : "";
+      return res.status(200).json({
+        success: true,
+        restaurant: rRows[0] || { id: targetRest, name: `Restaurant #${targetRest}` },
+        config,
+        webhook_urls: {
+          zomato: `${origin}/api/orders?action=aggregator-webhook&platform=zomato&r=${targetRest}`,
+          swiggy: `${origin}/api/orders?action=aggregator-webhook&platform=swiggy&r=${targetRest}`
+        }
+      });
+    }
+
+    if (action === "aggregator-config-save") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      await ensureAggregatorSchema(sql);
+      const b = req.body || {};
+      const targetRest = isSuper ? (toSafeInt(b.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
+      if (!(await canAccessRestaurant(sql, user, targetRest))) return res.status(403).json({ error: "Access denied" });
+      const cur = await getOrCreateAggregatorConfig(sql, targetRest);
+
+      const nextZSec = b.zomato_webhook_secret === "__REGEN__"
+        ? generateRandomToken(12)
+        : (b.zomato_webhook_secret && String(b.zomato_webhook_secret).trim()) || cur.zomato_webhook_secret;
+      const nextSSec = b.swiggy_webhook_secret === "__REGEN__"
+        ? generateRandomToken(12)
+        : (b.swiggy_webhook_secret && String(b.swiggy_webhook_secret).trim()) || cur.swiggy_webhook_secret;
+
+      const updated = await sql`
+        UPDATE restaurant_aggregator_configs
+        SET zomato_enabled = ${Boolean(b.zomato_enabled)},
+            zomato_restaurant_id = ${b.zomato_restaurant_id ? String(b.zomato_restaurant_id).trim() : null},
+            zomato_api_key = ${b.zomato_api_key ? String(b.zomato_api_key).trim() : null},
+            zomato_callback_url = ${b.zomato_callback_url ? String(b.zomato_callback_url).trim() : null},
+            zomato_webhook_secret = ${nextZSec},
+            zomato_auto_accept = ${Boolean(b.zomato_auto_accept)},
+            zomato_commission_pct = ${Math.max(0, Math.min(50, toSafeNum(b.zomato_commission_pct, 22)))},
+            swiggy_enabled = ${Boolean(b.swiggy_enabled)},
+            swiggy_restaurant_id = ${b.swiggy_restaurant_id ? String(b.swiggy_restaurant_id).trim() : null},
+            swiggy_api_key = ${b.swiggy_api_key ? String(b.swiggy_api_key).trim() : null},
+            swiggy_callback_url = ${b.swiggy_callback_url ? String(b.swiggy_callback_url).trim() : null},
+            swiggy_webhook_secret = ${nextSSec},
+            swiggy_auto_accept = ${Boolean(b.swiggy_auto_accept)},
+            swiggy_commission_pct = ${Math.max(0, Math.min(50, toSafeNum(b.swiggy_commission_pct, 23)))},
+            updated_by = ${user.id},
+            updated_at = NOW()
+        WHERE restaurant_id = ${targetRest}
+        RETURNING *
+      `;
+      return res.status(200).json({
+        success: true,
+        config: updated[0],
+        message: "Zomato & Swiggy integration settings saved!"
+      });
+    }
+
+    if (action === "aggregator-orders-list") {
+      await ensureAggregatorSchema(sql);
+      const platform = String(req.query.platform || "all").toLowerCase();
+      const status = String(req.query.status || "active").toLowerCase();
+      const isAllPlat = !platform || platform === "all";
+      const isActiveOnly = status === "active";
+      const isAllStatus = status === "all";
+
+      const rows = await sql`
+        SELECT ao.*, o.order_number, o.customer_name, o.customer_phone, o.payment_status,
+               o.subtotal, o.tax_amount, o.grand_total, o.notes, o.created_at AS order_created_at,
+               r.name AS restaurant_name, r.kot_printer_width, r.prep_sla_minutes
+        FROM aggregator_orders ao
+        JOIN orders o ON ao.order_id = o.id
+        LEFT JOIN restaurants r ON ao.restaurant_id = r.id
+        WHERE (${!restId} OR ao.restaurant_id = ${restId})
+          AND (${isAllPlat} OR ao.platform = ${platform})
+          AND (${isAllStatus}
+               OR (${isActiveOnly} AND ao.aggregator_status IN ('placed', 'accepted', 'preparing', 'ready_for_pickup', 'dispatched'))
+               OR (${!isActiveOnly && !isAllStatus} AND ao.aggregator_status = ${status}))
+        ORDER BY ao.id DESC
+        LIMIT 100
+      `;
+
+      const orderIds = rows.map((r) => r.order_id).filter(Boolean);
+      const [items, kots, logs] = await Promise.all([
+        orderIds.length ? sql`SELECT * FROM order_items WHERE order_id = ANY(${orderIds}) ORDER BY id ASC` : Promise.resolve([]),
+        orderIds.length ? sql`SELECT * FROM kot_tickets WHERE order_id = ANY(${orderIds}) ORDER BY id DESC` : Promise.resolve([]),
+        sql`
+          SELECT * FROM aggregator_webhook_logs
+          WHERE (${!restId} OR restaurant_id = ${restId})
+          ORDER BY id DESC LIMIT 25
+        `.catch(() => [])
+      ]);
+
+      const itemsMap = new Map();
+      for (const it of items) {
+        if (!itemsMap.has(it.order_id)) itemsMap.set(it.order_id, []);
+        itemsMap.get(it.order_id).push(it);
+      }
+      const kotMap = new Map();
+      for (const k of kots) {
+        if (!kotMap.has(k.order_id)) kotMap.set(k.order_id, k);
+      }
+
+      const orders = rows.map((r) => ({
+        ...r,
+        status_label: mapPlatformStatusLabel(r.aggregator_status),
+        items: itemsMap.get(r.order_id) || [],
+        kot: kotMap.get(r.order_id) || null
+      }));
+
+      const summary = {
+        zomato_orders: rows.filter((r) => r.platform === "zomato").length,
+        swiggy_orders: rows.filter((r) => r.platform === "swiggy").length,
+        pending_accept: rows.filter((r) => r.aggregator_status === "placed").length,
+        preparing_count: rows.filter((r) => ["accepted", "preparing"].includes(r.aggregator_status)).length,
+        ready_count: rows.filter((r) => r.aggregator_status === "ready_for_pickup").length,
+        dispatched_count: rows.filter((r) => r.aggregator_status === "dispatched").length,
+        net_payout_total: Math.round(rows.filter((r) => !["rejected", "cancelled"].includes(r.aggregator_status)).reduce((s, r) => s + Number(r.net_payout || 0), 0) * 100) / 100
+      };
+
+      return res.status(200).json({ success: true, orders, summary, webhook_logs: logs });
+    }
+
+    if (action === "aggregator-order-status") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      await ensureAggregatorSchema(sql);
+      const b = req.body || {};
+      const aggId = toSafeInt(b.id);
+      const nextStatus = String(b.status || "").toLowerCase();
+      const validStatuses = ["accepted", "preparing", "ready_for_pickup", "dispatched", "delivered", "rejected", "cancelled"];
+      if (!aggId || !validStatuses.includes(nextStatus)) {
+        return res.status(400).json({ error: "Valid aggregator order ID and status required" });
+      }
+
+      const aoRows = await sql`
+        SELECT ao.*, o.order_number, o.customer_name, o.customer_phone, o.subtotal, o.tax_amount, o.discount_amount, o.service_charge, o.grand_total
+        FROM aggregator_orders ao
+        JOIN orders o ON ao.order_id = o.id
+        WHERE ao.id = ${aggId}
+        LIMIT 1
+      `;
+      if (!aoRows.length) return res.status(404).json({ error: "Aggregator order not found" });
+      const ao = aoRows[0];
+      if (!(await canAccessRestaurant(sql, user, ao.restaurant_id))) return res.status(403).json({ error: "Access denied" });
+
+      const config = await getOrCreateAggregatorConfig(sql, ao.restaurant_id);
+      let kotResult = null;
+
+      if (nextStatus === "accepted") {
+        await sql`UPDATE orders SET review_status = 'approved', reviewed_by = ${user.id}, reviewed_by_name = ${actorName}, reviewed_at = NOW() WHERE id = ${ao.order_id}`;
+        const fired = await fireKotForPendingItems(sql, {
+          restaurantId: ao.restaurant_id,
+          orderId: ao.order_id,
+          tableCode: `${ao.platform.toUpperCase()} #${ao.external_short_code || ""}`,
+          floorName: "Online Delivery",
+          orderType: "delivery",
+          waiterName: actorName,
+          notes: b.notes || null,
+          userId: user.id
+        });
+        kotResult = fired;
+      } else if (nextStatus === "preparing") {
+        await sql`UPDATE kot_tickets SET status = 'preparing', started_at = COALESCE(started_at, NOW()) WHERE order_id = ${ao.order_id} AND status != 'cancelled'`;
+        await sql`UPDATE kot_items SET status = 'preparing' WHERE kot_id IN (SELECT id FROM kot_tickets WHERE order_id = ${ao.order_id})`;
+      } else if (nextStatus === "ready_for_pickup") {
+        await sql`UPDATE kot_tickets SET status = 'ready', ready_at = COALESCE(ready_at, NOW()) WHERE order_id = ${ao.order_id} AND status != 'cancelled'`;
+        await sql`UPDATE kot_items SET status = 'ready' WHERE kot_id IN (SELECT id FROM kot_tickets WHERE order_id = ${ao.order_id})`;
+      } else if (nextStatus === "dispatched") {
+        await sql`UPDATE kot_tickets SET status = 'served', served_at = COALESCE(served_at, NOW()) WHERE order_id = ${ao.order_id} AND status != 'cancelled'`;
+        await sql`UPDATE kot_items SET status = 'served' WHERE kot_id IN (SELECT id FROM kot_tickets WHERE order_id = ${ao.order_id})`;
+      } else if (nextStatus === "delivered") {
+        await sql`UPDATE orders SET status = 'completed', payment_status = 'paid', review_status = 'approved', completed_at = NOW() WHERE id = ${ao.order_id}`;
+        await sql`UPDATE kot_tickets SET status = 'served', served_at = COALESCE(served_at, NOW()) WHERE order_id = ${ao.order_id} AND status != 'cancelled'`;
+        const existingBill = await sql`SELECT id FROM bills WHERE order_id = ${ao.order_id} AND status = 'paid' LIMIT 1`;
+        if (!existingBill.length) {
+          const billNumber = await nextSequence(sql, ao.restaurant_id, "bill", "INV-");
+          const taxAmt = Number(ao.tax_amount || 0);
+          const cgst = Math.round((taxAmt / 2) * 100) / 100;
+          const sgst = Math.round((taxAmt - cgst) * 100) / 100;
+          const billRows = await sql`
+            INSERT INTO bills (
+              restaurant_id, order_id, bill_number, table_code,
+              customer_name, customer_phone, subtotal, discount_amount,
+              taxable_amount, cgst_amount, sgst_amount, tax_amount,
+              service_charge, grand_total, paid_amount, payment_mode,
+              status, cashier_id, cashier_name
+            ) VALUES (
+              ${ao.restaurant_id}, ${ao.order_id}, ${billNumber}, ${`${ao.platform.toUpperCase()} #${ao.external_short_code || ""}`},
+              ${ao.customer_name || `${ao.platform} Guest`}, ${ao.customer_phone || null},
+              ${ao.subtotal || 0}, ${ao.discount_amount || 0},
+              ${Math.max(0, Number(ao.subtotal || 0) - Number(ao.discount_amount || 0))},
+              ${cgst}, ${sgst}, ${taxAmt}, ${ao.packaging_charge || 0},
+              ${ao.grand_total || 0}, ${ao.grand_total || 0}, ${ao.platform},
+              'paid', ${user.id}, ${actorName}
+            )
+            RETURNING id
+          `.catch(() => []);
+          if (billRows.length) {
+            await sql`
+              INSERT INTO bill_payments (restaurant_id, bill_id, payment_mode, amount, transaction_ref, received_by, received_by_name)
+              VALUES (${ao.restaurant_id}, ${billRows[0].id}, ${ao.platform}, ${ao.grand_total || 0}, ${ao.external_order_id}, ${user.id}, ${actorName})
+            `.catch(() => {});
+          }
+        }
+      } else if (nextStatus === "rejected" || nextStatus === "cancelled") {
+        await sql`UPDATE orders SET status = 'cancelled', rejection_reason = ${b.rejection_reason || `Order ${nextStatus}`} WHERE id = ${ao.order_id}`;
+        await sql`UPDATE kot_tickets SET status = 'cancelled' WHERE order_id = ${ao.order_id}`;
+      }
+
+      const nextHist = appendHistoryEntry(ao.status_history_json, nextStatus, b.note || null, actorName);
+      const updated = await sql`
+        UPDATE aggregator_orders
+        SET aggregator_status = ${nextStatus},
+            rider_name = COALESCE(NULLIF(${b.rider_name ? String(b.rider_name).trim() : ""}, ''), rider_name),
+            rider_phone = COALESCE(NULLIF(${b.rider_phone ? String(b.rider_phone).trim() : ""}, ''), rider_phone),
+            rider_otp = COALESCE(NULLIF(${b.rider_otp ? String(b.rider_otp).trim() : ""}, ''), rider_otp),
+            status_history_json = ${nextHist},
+            synced_at = NOW(),
+            updated_at = NOW()
+        WHERE id = ${aggId}
+        RETURNING *
+      `;
+
+      const pushRes = await pushRemoteAggregatorStatus(sql, {
+        config,
+        aggOrder: updated[0],
+        nextStatus,
+        rejectionReason: b.rejection_reason || ""
+      });
+
+      const restRows = await sql`SELECT * FROM restaurants WHERE id = ${ao.restaurant_id} LIMIT 1`;
+      return res.status(200).json({
+        success: true,
+        aggregator_order: updated[0],
+        kot: kotResult?.kot || null,
+        kot_items: kotResult?.kotItems || [],
+        restaurant: restRows[0] || {},
+        remote_sync: pushRes,
+        message: `${ao.platform.toUpperCase()} #${ao.external_short_code || ao.external_order_id}: ${mapPlatformStatusLabel(nextStatus)}`
+      });
+    }
+
+    if (action === "aggregator-order-edit") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      await ensureAggregatorSchema(sql);
+      const b = req.body || {};
+      const aggId = toSafeInt(b.id);
+      if (!aggId) return res.status(400).json({ error: "Order ID required" });
+      const rows = await sql`SELECT * FROM aggregator_orders WHERE id = ${aggId} LIMIT 1`;
+      if (!rows.length) return res.status(404).json({ error: "Order not found" });
+      const ao = rows[0];
+      if (!(await canAccessRestaurant(sql, user, ao.restaurant_id))) return res.status(403).json({ error: "Access denied" });
+
+      const updated = await sql`
+        UPDATE aggregator_orders
+        SET rider_name = ${b.rider_name ? String(b.rider_name).trim() : null},
+            rider_phone = ${b.rider_phone ? String(b.rider_phone).trim() : null},
+            rider_otp = ${b.rider_otp ? String(b.rider_otp).trim() : null},
+            prep_time_mins = ${Math.max(5, Math.min(90, toSafeInt(b.prep_time_mins, ao.prep_time_mins || 20)))},
+            delivery_address = ${b.delivery_address ? String(b.delivery_address).trim() : null},
+            packaging_charge = ${Math.max(0, toSafeNum(b.packaging_charge, 0))},
+            updated_at = NOW()
+        WHERE id = ${aggId}
+        RETURNING *
+      `;
+      if (b.notes !== undefined && ao.order_id) {
+        await sql`UPDATE orders SET notes = ${b.notes || null} WHERE id = ${ao.order_id}`.catch(() => {});
+      }
+      return res.status(200).json({ success: true, aggregator_order: updated[0], message: "Delivery & rider details updated!" });
+    }
+
+    if (action === "aggregator-order-create-test") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      await ensureAggregatorSchema(sql);
+      const b = req.body || {};
+      const targetRest = isSuper ? (toSafeInt(b.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
+      if (!(await canAccessRestaurant(sql, user, targetRest))) return res.status(403).json({ error: "Access denied" });
+      const platform = String(b.platform || "zomato").toLowerCase() === "swiggy" ? "swiggy" : "zomato";
+
+      let itemsPayload = Array.isArray(b.items) ? b.items : [];
+      if (!itemsPayload.length) {
+        const sampleDishes = await sql`
+          SELECT id, name, price FROM menu_items
+          WHERE restaurant_id = ${targetRest} AND is_active = true AND is_available = true
+          ORDER BY is_featured DESC, id ASC LIMIT 2
+        `;
+        itemsPayload = sampleDishes.length
+          ? sampleDishes.map((d) => ({ menu_item_id: d.id, name: d.name, quantity: 1, unit_price: Number(d.price) }))
+          : [{ name: "Chicken Dum Biryani", quantity: 1, unit_price: 320 }];
+      }
+
+      const simPayload = {
+        ...b,
+        external_order_id: b.external_order_id || `${platform === "swiggy" ? "SWG" : "ZOM"}-${Date.now().toString().slice(-6)}`,
+        customer_name: b.customer_name || (platform === "swiggy" ? "Swiggy Guest" : "Zomato Guest"),
+        customer_phone: b.customer_phone || "9876543210",
+        delivery_address: b.delivery_address || "Near V.S.M College, Main Road, Ramachandrapuram",
+        rider_name: b.rider_name || (platform === "swiggy" ? "Raju (Swiggy Valet)" : "Srinivas (Zomato Partner)"),
+        rider_phone: b.rider_phone || "9123456789",
+        rider_otp: b.rider_otp || String(Math.floor(1000 + Math.random() * 9000)),
+        packaging_charge: b.packaging_charge ?? 25,
+        items: itemsPayload
+      };
+
+      const resOrder = await upsertIncomingAggregatorOrder(sql, {
+        restId: targetRest,
+        platform,
+        payload: simPayload,
+        isSimulation: Boolean(b.is_simulation),
+        actorId: user.id,
+        actorName
+      });
+
+      await logWebhookEvent(sql, {
+        restaurantId: targetRest,
+        platform,
+        direction: "inbound",
+        eventType: b.is_simulation ? "simulated_order" : "manual_entry",
+        externalOrderId: resOrder.aggregator_order?.external_order_id,
+        httpStatus: 200,
+        payloadPreview: JSON.stringify(simPayload),
+        responseNote: `${b.is_simulation ? "Simulated" : "Manual"} ${platform.toUpperCase()} order logged by ${actorName}`
+      });
+
+      return res.status(200).json({
+        success: true,
+        ...resOrder,
+        message: `${platform.toUpperCase()} order #${resOrder.aggregator_order?.external_short_code} received!`
+      });
+    }
+
     return res.status(400).json({ error: `Unknown orders action: ${action}` });
   } catch (err) {
     console.error("Orders API error:", err);
+    if (err?.statusCode === 400) return res.status(400).json({ error: err.message });
     return res.status(500).json(safeErrorPayload("Orders operation failed", err));
   }
 });

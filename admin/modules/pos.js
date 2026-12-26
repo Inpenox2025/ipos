@@ -7,7 +7,8 @@ window.renderPosModule = async function (tabKey, container) {
     { key: "pos_billing", label: "Quick Billing", icon: "🧾" },
     { key: "pos_qr_review", label: "QR Customer Orders", icon: "📲" },
     { key: "pos_kot", label: "Kitchen Screen (KOT)", icon: "🔥" },
-    { key: "pos_bills", label: "Past Bills & Receipts", icon: "🖨️" }
+    { key: "pos_bills", label: "Past Bills & Receipts", icon: "🖨️" },
+    { key: "pos_aggregators", label: "Zomato & Swiggy", icon: "🛵" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }
@@ -19,10 +20,11 @@ window.renderPosModule = async function (tabKey, container) {
   if (bar.activeKey === "pos_qr_review") return renderQrReviewQueue(sub);
   if (bar.activeKey === "pos_kot") return renderKotKds(sub);
   if (bar.activeKey === "pos_bills") return renderSettledBills(sub);
+  if (bar.activeKey === "pos_aggregators") return renderAggregatorsUI(sub);
   return renderQuickPosBilling(sub);
 };
 
-window.registerModuleRoute(["pos_billing", "pos_qr_review", "pos_kot", "pos_bills"], window.renderPosModule);
+window.registerModuleRoute(["pos_billing", "pos_qr_review", "pos_kot", "pos_bills", "pos_aggregators"], window.renderPosModule);
 
 // 1. QUICK POS & BILLING (DINE-IN TABLE + TAKEAWAY + KOT + SETTLE & FREE TABLE)
 async function renderQuickPosBilling(sub) {
@@ -546,6 +548,7 @@ async function renderKotKds(sub) {
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
             <div>
               <strong style="font-size:15px;">${esc(k.kot_number)}</strong> <small>(Rd #${k.round_no})</small>
+              ${k.source === "zomato" ? `<span class="badge" style="background:#e23744;color:#fff;margin-left:4px;">🔴 ZOMATO</span>` : k.source === "swiggy" ? `<span class="badge" style="background:#fc8019;color:#111827;margin-left:4px;">🟠 SWIGGY</span>` : ""}
               <div style="font-size:12px;color:var(--text3);">🪑 ${esc(k.table_code || "Counter")} • ${esc(k.floor_name || "")}</div>
             </div>
             <div style="text-align:right;">
@@ -699,4 +702,428 @@ async function renderSettledBills(sub) {
   });
   document.getElementById("billSearchInp").addEventListener("input", () => pager.reload(1));
   pager.reload(1);
+}
+
+// 5. ZOMATO & SWIGGY AGGREGATOR ORDERS & RESTAURANT WEBHOOK HUB
+async function renderAggregatorsUI(sub) {
+  const effRest = window.getEffectiveRestaurantId();
+  const targetRest = effRest === "all" ? 1 : effRest;
+  let activePlat = "all";
+  let lastOrders = [];
+  let lastLogs = [];
+
+  sub.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+      <div>
+        <h3 style="font-size:16px;font-weight:700;">🛵 Zomato &amp; Swiggy Live Orders Hub</h3>
+        <p style="font-size:12.5px;color:var(--text3);">Per-restaurant webhook sync, kitchen KOT firing, rider OTP &amp; pickup updates, and net payout tracking.</p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" id="aggLogsBtn">📡 Webhook Logs</button>
+        <button class="btn btn-warning btn-sm" id="aggSimBtn">🧪 Test / Manual Order</button>
+        <button class="btn btn-primary btn-sm" id="aggSetupBtn">⚙️ Restaurant Setup</button>
+      </div>
+    </div>
+
+    <div class="stats-grid" id="aggStatsGrid">Loading...</div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-xs btn-primary aggPlatBtn" data-p="all">All Platforms</button>
+        <button type="button" class="btn btn-xs btn-secondary aggPlatBtn" data-p="zomato">🔴 Zomato</button>
+        <button type="button" class="btn btn-xs btn-secondary aggPlatBtn" data-p="swiggy">🟠 Swiggy</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select id="aggStatusSel" class="form-select" style="width:auto;">
+          <option value="active">Active / Open Orders</option>
+          <option value="placed">🔔 Awaiting Accept</option>
+          <option value="accepted">✅ Accepted</option>
+          <option value="preparing">🔥 Cooking Now</option>
+          <option value="ready_for_pickup">📦 Ready for Rider</option>
+          <option value="dispatched">🛵 Dispatched</option>
+          <option value="delivered">✔️ Delivered &amp; Billed</option>
+          <option value="cancelled">❌ Cancelled / Rejected</option>
+          <option value="all">All History</option>
+        </select>
+        <button type="button" class="btn btn-xs btn-outline" id="aggRefreshBtn">🔄 Refresh</button>
+      </div>
+    </div>
+
+    <div class="table-container">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Platform / Order #</th>
+            <th>Customer &amp; Address</th>
+            <th>Dishes &amp; KOT</th>
+            <th>Total / Net Payout</th>
+            <th>Rider &amp; OTP</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="aggOrdersBody"></tbody>
+      </table>
+    </div>
+  `;
+
+  function openWebhookLogsModal() {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box" style="max-width:780px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3>📡 Zomato &amp; Swiggy Webhook &amp; Sync Logs</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <div class="table-container">
+        <table class="data-table">
+          <thead><tr><th>Time</th><th>Platform</th><th>Dir</th><th>Event / Ext ID</th><th>HTTP</th><th>Details</th></tr></thead>
+          <tbody>
+            ${lastLogs.map((l) => `
+              <tr>
+                <td>${formatDateTime(l.created_at)}</td>
+                <td><span class="badge" style="background:${l.platform === "swiggy" ? "#fc8019" : "#e23744"};color:${l.platform === "swiggy" ? "#111827" : "#fff"};">${esc(l.platform).toUpperCase()}</span></td>
+                <td>${l.direction === "outbound" ? "OUT ↗" : "IN ↙"}</td>
+                <td><strong>${esc(l.event_type)}</strong><br><small>${esc(l.external_order_id || "—")}</small></td>
+                <td><span class="badge ${l.http_status < 300 ? "badge-success" : "badge-danger"}">${l.http_status}</span></td>
+                <td style="font-size:11.5px;">${esc(l.response_note || "—")}</td>
+              </tr>
+            `).join("") || `<tr><td colspan="6" style="text-align:center;">No webhook activity logged yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Close</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+  }
+
+  async function openSetupModal() {
+    const r = await fetch(`${API_BASE}/orders?action=aggregator-config-get&restaurant_id=${targetRest}`, { headers: authHeaders() });
+    const d = await r.json();
+    if (!d.success) return showToast(d.error || "Failed to load config", "error");
+    const c = d.config || {};
+    const urls = d.webhook_urls || {};
+
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box" style="max-width:720px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3>⚙️ Zomato &amp; Swiggy Integration — ${esc(d.restaurant?.name || `Branch #${targetRest}`)}</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <form id="aggCfgForm">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;">
+          <div class="card" style="background:var(--bg-primary);padding:12px;border-color:rgba(226,55,68,0.4);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong>🔴 Zomato Partner</strong>
+              <label style="font-size:12px;font-weight:700;"><input type="checkbox" id="agZEn" ${c.zomato_enabled ? "checked" : ""}> Active</label>
+            </div>
+            <div class="form-group"><label class="form-label">Zomato Outlet / Res ID</label><input id="agZId" class="form-input" value="${esc(c.zomato_restaurant_id || "")}" placeholder="e.g. 19482011"></div>
+            <div class="form-group"><label class="form-label">Partner API Key / Token</label><input id="agZKey" class="form-input" value="${esc(c.zomato_api_key || "")}" placeholder="Optional outbound token"></div>
+            <div class="form-group"><label class="form-label">Partner Status Callback URL</label><input id="agZCb" class="form-input" value="${esc(c.zomato_callback_url || "")}" placeholder="https://partner.zomato.com/..."></div>
+            <div class="form-group"><label class="form-label">Webhook Secret (x-webhook-secret / HMAC)</label><input id="agZSec" class="form-input" value="${esc(c.zomato_webhook_secret || "")}"></div>
+            <div class="form-group"><label class="form-label">Commission (%) &amp; Auto-Accept</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="number" step="0.5" id="agZComm" class="form-input" style="width:90px;" value="${c.zomato_commission_pct ?? 22}">
+                <label style="font-size:12px;"><input type="checkbox" id="agZAuto" ${c.zomato_auto_accept ? "checked" : ""}> Auto-Accept &amp; Fire KOT</label>
+              </div>
+            </div>
+            <div style="font-size:11px;margin-top:6px;word-break:break-all;color:var(--text3);">
+              Webhook URL: <code>${esc(urls.zomato || "")}</code>
+              <button type="button" class="btn btn-xs btn-outline copyUrlBtn" data-url="${esc(urls.zomato || "")}" style="margin-top:4px;">📋 Copy Zomato URL</button>
+            </div>
+          </div>
+
+          <div class="card" style="background:var(--bg-primary);padding:12px;border-color:rgba(252,128,25,0.45);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <strong>🟠 Swiggy Partner</strong>
+              <label style="font-size:12px;font-weight:700;"><input type="checkbox" id="agSEn" ${c.swiggy_enabled ? "checked" : ""}> Active</label>
+            </div>
+            <div class="form-group"><label class="form-label">Swiggy Restaurant ID</label><input id="agSId" class="form-input" value="${esc(c.swiggy_restaurant_id || "")}" placeholder="e.g. 582910"></div>
+            <div class="form-group"><label class="form-label">Partner API Key / Token</label><input id="agSKey" class="form-input" value="${esc(c.swiggy_api_key || "")}" placeholder="Optional outbound token"></div>
+            <div class="form-group"><label class="form-label">Partner Status Callback URL</label><input id="agSCb" class="form-input" value="${esc(c.swiggy_callback_url || "")}" placeholder="https://partner.swiggy.com/..."></div>
+            <div class="form-group"><label class="form-label">Webhook Secret (x-webhook-secret / HMAC)</label><input id="agSSec" class="form-input" value="${esc(c.swiggy_webhook_secret || "")}"></div>
+            <div class="form-group"><label class="form-label">Commission (%) &amp; Auto-Accept</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="number" step="0.5" id="agSComm" class="form-input" style="width:90px;" value="${c.swiggy_commission_pct ?? 23}">
+                <label style="font-size:12px;"><input type="checkbox" id="agSAuto" ${c.swiggy_auto_accept ? "checked" : ""}> Auto-Accept &amp; Fire KOT</label>
+              </div>
+            </div>
+            <div style="font-size:11px;margin-top:6px;word-break:break-all;color:var(--text3);">
+              Webhook URL: <code>${esc(urls.swiggy || "")}</code>
+              <button type="button" class="btn btn-xs btn-outline copyUrlBtn" data-url="${esc(urls.swiggy || "")}" style="margin-top:4px;">📋 Copy Swiggy URL</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary closeM">Cancel</button>
+          <button type="submit" class="btn btn-primary">💾 Save Aggregator Settings</button>
+        </div>
+      </form>
+    </div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelectorAll(".copyUrlBtn").forEach((b) => b.onclick = async () => {
+      await navigator.clipboard?.writeText(b.dataset.url);
+      showToast("Webhook URL copied!", "success");
+    });
+    ov.querySelector("#aggCfgForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const sRes = await fetch(`${API_BASE}/orders?action=aggregator-config-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          restaurant_id: targetRest,
+          zomato_enabled: ov.querySelector("#agZEn").checked,
+          zomato_restaurant_id: ov.querySelector("#agZId").value.trim(),
+          zomato_api_key: ov.querySelector("#agZKey").value.trim(),
+          zomato_callback_url: ov.querySelector("#agZCb").value.trim(),
+          zomato_webhook_secret: ov.querySelector("#agZSec").value.trim(),
+          zomato_commission_pct: ov.querySelector("#agZComm").value,
+          zomato_auto_accept: ov.querySelector("#agZAuto").checked,
+          swiggy_enabled: ov.querySelector("#agSEn").checked,
+          swiggy_restaurant_id: ov.querySelector("#agSId").value.trim(),
+          swiggy_api_key: ov.querySelector("#agSKey").value.trim(),
+          swiggy_callback_url: ov.querySelector("#agSCb").value.trim(),
+          swiggy_webhook_secret: ov.querySelector("#agSSec").value.trim(),
+          swiggy_commission_pct: ov.querySelector("#agSComm").value,
+          swiggy_auto_accept: ov.querySelector("#agSAuto").checked
+        })
+      });
+      const sd = await sRes.json();
+      showToast(sd.message || sd.error, sd.success ? "success" : "error");
+      ov.remove();
+    };
+  }
+
+  async function openCreateOrderModal() {
+    const itemsRes = await fetch(`${API_BASE}/inventory?action=items-list&restaurant_id=${targetRest}&available=true`, { headers: authHeaders() });
+    const dishes = (await itemsRes.json()).items || [];
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3>🧪 Simulate / Enter Zomato or Swiggy Order</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <form id="aggNewForm">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Platform *</label>
+            <select id="anPlat" class="form-select"><option value="zomato">🔴 Zomato</option><option value="swiggy">🟠 Swiggy</option></select>
+          </div>
+          <div class="form-group"><label class="form-label">External Order ID</label><input id="anExtId" class="form-input" placeholder="Auto-generated if blank"></div>
+          <div class="form-group"><label class="form-label">Customer Name *</label><input id="anCust" class="form-input" required value="Ananya Sharma"></div>
+          <div class="form-group"><label class="form-label">Customer Phone</label><input id="anPhone" class="form-input" value="9876543210"></div>
+          <div class="form-group"><label class="form-label">Dish to Order</label>
+            <select id="anDish" class="form-select">
+              <option value="">Auto-Pick Signature Dishes</option>
+              ${dishes.map((d) => `<option value="${d.id}" data-name="${esc(d.name)}" data-price="${Number(d.price)}">${esc(d.name)} (₹${Number(d.price).toFixed(0)})</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Qty &amp; Rider OTP</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <input type="number" min="1" id="anQty" class="form-input" value="2">
+              <input id="anOtp" class="form-input" value="4821" placeholder="OTP">
+            </div>
+          </div>
+        </div>
+        <div class="form-group"><label class="form-label">Delivery Address</label><input id="anAddr" class="form-input" value="Near V.S.M College, Main Road, Ramachandrapuram"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary closeM">Cancel</button>
+          <button type="submit" class="btn btn-primary">🛵 Push Order to Store Queue</button>
+        </div>
+      </form>
+    </div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#aggNewForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const selDish = ov.querySelector("#anDish");
+      const opt = selDish.options[selDish.selectedIndex];
+      const items = opt?.value
+        ? [{ menu_item_id: Number(opt.value), name: opt.dataset.name, quantity: Number(ov.querySelector("#anQty").value || 1), unit_price: Number(opt.dataset.price || 0) }]
+        : [];
+      const res = await fetch(`${API_BASE}/orders?action=aggregator-order-create-test`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          restaurant_id: targetRest,
+          platform: ov.querySelector("#anPlat").value,
+          external_order_id: ov.querySelector("#anExtId").value.trim() || null,
+          customer_name: ov.querySelector("#anCust").value.trim(),
+          customer_phone: ov.querySelector("#anPhone").value.trim(),
+          delivery_address: ov.querySelector("#anAddr").value.trim(),
+          rider_otp: ov.querySelector("#anOtp").value.trim(),
+          is_simulation: true,
+          items
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
+  function openEditAggModal(ao) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3>✏️ Edit Delivery Details — ${esc(ao.platform.toUpperCase())} #${esc(ao.external_short_code || ao.external_order_id)}</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <form id="aggEdForm">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Rider / Valet Name</label><input id="aeRider" class="form-input" value="${esc(ao.rider_name || "")}"></div>
+          <div class="form-group"><label class="form-label">Rider Phone</label><input id="aeRPhone" class="form-input" value="${esc(ao.rider_phone || "")}"></div>
+          <div class="form-group"><label class="form-label">Pickup OTP</label><input id="aeOtp" class="form-input" value="${esc(ao.rider_otp || "")}"></div>
+          <div class="form-group"><label class="form-label">Prep ETA (Mins)</label><input type="number" min="5" max="90" id="aePrep" class="form-input" value="${ao.prep_time_mins || 20}"></div>
+          <div class="form-group"><label class="form-label">Packaging Charge (₹)</label><input type="number" step="0.01" id="aePack" class="form-input" value="${Number(ao.packaging_charge || 0)}"></div>
+          <div class="form-group"><label class="form-label">Special Note</label><input id="aeNote" class="form-input" value="${esc(ao.notes || "")}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Delivery Address</label><input id="aeAddr" class="form-input" value="${esc(ao.delivery_address || "")}"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary closeM">Cancel</button>
+          <button type="submit" class="btn btn-primary">💾 Update Delivery</button>
+        </div>
+      </form>
+    </div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#aggEdForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/orders?action=aggregator-order-edit`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: ao.id,
+          rider_name: ov.querySelector("#aeRider").value.trim(),
+          rider_phone: ov.querySelector("#aeRPhone").value.trim(),
+          rider_otp: ov.querySelector("#aeOtp").value.trim(),
+          prep_time_mins: ov.querySelector("#aePrep").value,
+          packaging_charge: ov.querySelector("#aePack").value,
+          notes: ov.querySelector("#aeNote").value.trim(),
+          delivery_address: ov.querySelector("#aeAddr").value.trim()
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
+  async function updateAggStatus(id, status, rejectionReason = null) {
+    const res = await fetch(`${API_BASE}/orders?action=aggregator-order-status`, {
+      method: "POST", headers: authHeaders(),
+      body: JSON.stringify({ id, status, rejection_reason: rejectionReason })
+    });
+    const d = await res.json();
+    if (!d.success) return showToast(d.error || "Update failed", "error");
+    showToast(d.message, "success");
+    if (status === "accepted" && d.kot) {
+      window.ThermalPrinter.printThermalKOT({ kot: d.kot, items: d.kot_items, restaurant: d.restaurant });
+    }
+    load();
+  }
+
+  async function load() {
+    if (!document.getElementById("aggOrdersBody")) return;
+    const statusVal = document.getElementById("aggStatusSel")?.value || "active";
+    const res = await fetch(`${API_BASE}/orders?action=aggregator-orders-list&restaurant_id=${effRest}&platform=${activePlat}&status=${statusVal}`, { headers: authHeaders() });
+    const d = await res.json();
+    if (!d.success) return showToast(d.error || "Failed to load aggregator orders", "error");
+
+    lastOrders = d.orders || [];
+    lastLogs = d.webhook_logs || [];
+    const sm = d.summary || {};
+
+    document.getElementById("aggStatsGrid").innerHTML = `
+      <div class="stat-card"><div class="stat-icon">🔴</div><div><div class="stat-value">${sm.zomato_orders || 0}</div><div class="stat-label">Zomato Orders</div></div></div>
+      <div class="stat-card"><div class="stat-icon">🟠</div><div><div class="stat-value">${sm.swiggy_orders || 0}</div><div class="stat-label">Swiggy Orders</div></div></div>
+      <div class="stat-card"><div class="stat-icon">🔔</div><div><div class="stat-value" style="color:var(--warning);">${sm.pending_accept || 0}</div><div class="stat-label">Awaiting Accept</div></div></div>
+      <div class="stat-card"><div class="stat-icon">🔥</div><div><div class="stat-value">${sm.preparing_count || 0}</div><div class="stat-label">Cooking / Accepted</div></div></div>
+      <div class="stat-card"><div class="stat-icon">🛵</div><div><div class="stat-value">${(sm.ready_count || 0) + (sm.dispatched_count || 0)}</div><div class="stat-label">Ready / Out for Delivery</div></div></div>
+      <div class="stat-card"><div class="stat-icon">💰</div><div><div class="stat-value" style="color:var(--success);">${formatCurrency(sm.net_payout_total)}</div><div class="stat-label">Est. Net Payout</div></div></div>
+    `;
+
+    document.getElementById("aggOrdersBody").innerHTML = lastOrders.map((ao) => {
+      const isSw = ao.platform === "swiggy";
+      const platBadge = isSw
+        ? `<span class="badge" style="background:#fc8019;color:#111827;">🟠 SWIGGY</span>`
+        : `<span class="badge" style="background:#e23744;color:#fff;">🔴 ZOMATO</span>`;
+      const st = ao.aggregator_status;
+      return `
+        <tr>
+          <td>
+            ${platBadge}
+            <div style="margin-top:4px;"><strong>#${esc(ao.external_short_code || ao.external_order_id)}</strong></div>
+            <small style="color:var(--text3);">${esc(ao.order_number)} • ${esc(ao.restaurant_name || "")}</small>
+            <div style="font-size:11px;color:var(--text3);">${formatDateTime(ao.created_at)}</div>
+          </td>
+          <td>
+            <strong>${esc(ao.customer_name || "Online Guest")}</strong>
+            ${ao.customer_phone ? `<div style="font-size:11.5px;">📱 ${esc(ao.customer_phone)}</div>` : ""}
+            ${ao.delivery_address ? `<div style="font-size:11px;color:var(--text3);max-width:210px;">📍 ${esc(ao.delivery_address)}</div>` : ""}
+          </td>
+          <td>
+            <div style="font-size:12px;">${(ao.items || []).map((i) => `<strong>${i.quantity}×</strong> ${esc(i.item_name)}`).join("<br>")}</div>
+            ${ao.kot ? `<span class="badge badge-info" style="margin-top:4px;">🔥 ${esc(ao.kot.kot_number)} (${esc(ao.kot.status)})</span>` : ""}
+          </td>
+          <td>
+            <strong>${formatCurrency(ao.grand_total)}</strong>
+            <div style="font-size:11px;color:var(--success);">Net: ${formatCurrency(ao.net_payout)}</div>
+            <div style="font-size:10.5px;color:var(--text3);">Comm: -${formatCurrency(ao.commission_amount)}</div>
+          </td>
+          <td>
+            ${ao.rider_name ? `<strong>${esc(ao.rider_name)}</strong>` : `<span style="color:var(--text3);font-size:11.5px;">Assigning rider...</span>`}
+            ${ao.rider_phone ? `<div style="font-size:11px;">📞 ${esc(ao.rider_phone)}</div>` : ""}
+            ${ao.rider_otp ? `<div style="margin-top:2px;"><span class="badge badge-warning">OTP: ${esc(ao.rider_otp)}</span></div>` : ""}
+            <div style="font-size:10.5px;color:var(--text3);">⏱️ ${ao.prep_time_mins || 20}m prep</div>
+          </td>
+          <td>
+            <span class="badge ${st === "delivered" || st === "ready_for_pickup" ? "badge-success" : st === "rejected" || st === "cancelled" ? "badge-danger" : "badge-warning"}">${esc(ao.status_label || st)}</span>
+          </td>
+          <td>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;max-width:220px;">
+              ${st === "placed" ? `<button class="btn btn-xs btn-success aggActBtn" data-id="${ao.id}" data-st="accepted">✅ Accept &amp; KOT</button>` : ""}
+              ${st === "accepted" ? `<button class="btn btn-xs btn-warning aggActBtn" data-id="${ao.id}" data-st="preparing">🔥 Cooking</button>` : ""}
+              ${st === "accepted" || st === "preparing" ? `<button class="btn btn-xs btn-primary aggActBtn" data-id="${ao.id}" data-st="ready_for_pickup">📦 Food Ready</button>` : ""}
+              ${st === "ready_for_pickup" ? `<button class="btn btn-xs btn-warning aggActBtn" data-id="${ao.id}" data-st="dispatched">🛵 Hand to Rider</button>` : ""}
+              ${st === "ready_for_pickup" || st === "dispatched" ? `<button class="btn btn-xs btn-success aggActBtn" data-id="${ao.id}" data-st="delivered">✔️ Delivered</button>` : ""}
+              <button class="btn btn-xs btn-secondary editAggBtn" data-id="${ao.id}">✏️ Edit</button>
+              ${st === "placed" ? `<button class="btn btn-xs btn-danger rejAggBtn" data-id="${ao.id}">❌ Reject</button>` : ""}
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join("") || `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text3);">No Zomato or Swiggy orders yet. Click "⚙️ Restaurant Setup" to configure webhooks or "🧪 Test / Manual Order" to test the live flow.</td></tr>`;
+
+    sub.querySelectorAll(".aggActBtn").forEach((b) => b.onclick = () => updateAggStatus(b.dataset.id, b.dataset.st));
+    sub.querySelectorAll(".editAggBtn").forEach((b) => b.onclick = () => {
+      const ao = lastOrders.find((x) => x.id == b.dataset.id);
+      if (ao) openEditAggModal(ao);
+    });
+    sub.querySelectorAll(".rejAggBtn").forEach((b) => b.onclick = async () => {
+      if (!(await confirmDialog("Reject Online Order?", "Reject this order on Zomato/Swiggy?"))) return;
+      updateAggStatus(b.dataset.id, "rejected", "Out of stock / kitchen busy");
+    });
+  }
+
+  sub.querySelectorAll(".aggPlatBtn").forEach((b) => b.onclick = () => {
+    activePlat = b.dataset.p;
+    sub.querySelectorAll(".aggPlatBtn").forEach((x) => {
+      x.classList.toggle("btn-primary", x === b);
+      x.classList.toggle("btn-secondary", x !== b);
+    });
+    load();
+  });
+  on("aggStatusSel", "change", load);
+  on("aggRefreshBtn", "click", load);
+  on("aggSetupBtn", "click", openSetupModal);
+  on("aggSimBtn", "click", openCreateOrderModal);
+  on("aggLogsBtn", "click", openWebhookLogsModal);
+
+  load();
+  const aggTimer = setInterval(() => {
+    if (!document.getElementById("aggOrdersBody")) return clearInterval(aggTimer);
+    load();
+  }, 8000);
 }

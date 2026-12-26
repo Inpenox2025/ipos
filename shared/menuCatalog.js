@@ -1,4 +1,4 @@
-const CATALOG_VERSION = "20261226_ipos_v2";
+const CATALOG_VERSION = "20261226_ipos_v3";
 
 const MENU_CATEGORIES = [
   { key: "superadmin", label: "Owner & Platform", icon: "🛡️", sort: 0 },
@@ -32,6 +32,7 @@ const MENU_ITEMS = [
   { cat: "pos", key: "pos_qr_review", label: "QR Customer Orders", icon: "📲", sort: 1 },
   { cat: "pos", key: "pos_kot", label: "Kitchen Screen (KOT)", icon: "🔥", sort: 2 },
   { cat: "pos", key: "pos_bills", label: "Past Bills & Receipts", icon: "🖨️", sort: 3 },
+  { cat: "pos", key: "pos_aggregators", label: "Zomato & Swiggy", icon: "🛵", sort: 4 },
 
   // Tables & Bookings
   { cat: "floors", key: "tbl_floor_map", label: "Live Table View", icon: "🗺️", sort: 0 },
@@ -59,25 +60,25 @@ const MENU_ITEMS = [
 const DEFAULT_ROLE_MENU_MAP = {
   storeadmin: [
     "store_dashboard", "rpt_sales", "rpt_items", "rpt_gst",
-    "pos_billing", "pos_qr_review", "pos_kot", "pos_bills",
+    "pos_billing", "pos_qr_review", "pos_kot", "pos_bills", "pos_aggregators",
     "tbl_floor_map", "tbl_manage", "tbl_qr_codes", "tbl_bookings",
     "inv_menu_items", "inv_categories", "inv_stock", "inv_suppliers",
     "hr_staff", "hr_customers", "acc_expenses",
     "gen_settings", "gen_security", "gen_notifications"
   ],
   cashier: [
-    "pos_billing", "pos_qr_review", "pos_kot", "pos_bills",
+    "pos_billing", "pos_qr_review", "pos_kot", "pos_bills", "pos_aggregators",
     "tbl_floor_map", "tbl_bookings",
     "hr_customers", "acc_expenses",
     "gen_settings", "gen_security", "gen_notifications"
   ],
   waiter: [
-    "pos_qr_review", "pos_billing", "pos_kot",
+    "pos_qr_review", "pos_billing", "pos_kot", "pos_aggregators",
     "tbl_floor_map", "tbl_bookings",
     "gen_settings", "gen_security", "gen_notifications"
   ],
   kitchen: [
-    "pos_kot", "inv_menu_items", "inv_stock",
+    "pos_kot", "pos_aggregators", "inv_menu_items", "inv_stock",
     "gen_settings", "gen_security", "gen_notifications"
   ],
   inventory: [
@@ -87,7 +88,7 @@ const DEFAULT_ROLE_MENU_MAP = {
   ],
   accountant: [
     "store_dashboard", "rpt_sales", "rpt_items", "rpt_gst",
-    "pos_bills", "acc_expenses", "inv_suppliers",
+    "pos_bills", "pos_aggregators", "acc_expenses", "inv_suppliers",
     "gen_settings", "gen_security", "gen_notifications"
   ]
 };
@@ -157,6 +158,22 @@ async function ensureMenuCatalogSynced(sql, options = {}) {
           ) AS v(category_id, menu_key, menu_label, icon, sort_order)
           ON CONFLICT (menu_key) DO NOTHING
         `;
+
+        // Auto-grant newly introduced POS aggregator screen to core store roles on existing restaurants
+        const aggNew = toInsert.find((m) => m.key === "pos_aggregators");
+        if (aggNew) {
+          const coreRoles = ["storeadmin", "cashier", "waiter", "kitchen", "accountant"];
+          await sql`
+            INSERT INTO role_menu_mappings (restaurant_id, role_name, menu_key, menu_label, menu_icon)
+            SELECT r.id, rl.role_name, ${aggNew.key}, ${aggNew.label}, ${aggNew.icon}
+            FROM restaurants r
+            CROSS JOIN unnest(${coreRoles}::text[]) AS rl(role_name)
+            WHERE NOT EXISTS (
+              SELECT 1 FROM role_menu_mappings rmm
+              WHERE rmm.restaurant_id = r.id AND LOWER(rmm.role_name) = rl.role_name AND rmm.menu_key = ${aggNew.key}
+            )
+          `.catch(() => {});
+        }
       }
 
       if (toUpdate.length > 0) {

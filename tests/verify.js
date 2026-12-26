@@ -781,6 +781,83 @@ async function run() {
         fields = [{ name: "restaurant_id", dataTypeID: 23 }]; rows = [["1"]];
       } else if (/SELECT restaurant_id FROM expenses WHERE id =/i.test(q)) {
         fields = [{ name: "restaurant_id", dataTypeID: 23 }]; rows = [["1"]];
+      } else if (/SELECT \* FROM restaurant_aggregator_configs WHERE restaurant_id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "zomato_enabled", dataTypeID: 16 }, { name: "zomato_restaurant_id", dataTypeID: 25 },
+          { name: "zomato_webhook_secret", dataTypeID: 25 }, { name: "zomato_auto_accept", dataTypeID: 16 },
+          { name: "zomato_commission_pct", dataTypeID: 1700 },
+          { name: "swiggy_enabled", dataTypeID: 16 }, { name: "swiggy_restaurant_id", dataTypeID: 25 },
+          { name: "swiggy_webhook_secret", dataTypeID: 25 }, { name: "swiggy_auto_accept", dataTypeID: 16 },
+          { name: "swiggy_commission_pct", dataTypeID: 1700 }
+        ];
+        rows = [["1", "1", "t", "ZOM-OUT-1", "zom_sec_test", "f", "22", "t", "SWG-OUT-1", "swg_sec_test", "f", "23"]];
+      } else if (/UPDATE restaurant_aggregator_configs[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "zomato_enabled", dataTypeID: 16 }, { name: "swiggy_enabled", dataTypeID: 16 }];
+        rows = [["1", "1", "t", "t"]];
+      } else if (/FROM aggregator_orders[\s\S]*WHERE restaurant_id =[\s\S]*external_order_id =/i.test(q)) {
+        if (globalThis._aggCreatedExt && String(params[2]) === globalThis._aggCreatedExt) {
+          fields = [
+            { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "order_id", dataTypeID: 23 },
+            { name: "platform", dataTypeID: 25 }, { name: "external_order_id", dataTypeID: 25 }, { name: "external_short_code", dataTypeID: 25 },
+            { name: "aggregator_status", dataTypeID: 25 }, { name: "rider_name", dataTypeID: 25 },
+            { name: "rider_phone", dataTypeID: 25 }, { name: "rider_otp", dataTypeID: 25 },
+            { name: "status_history_json", dataTypeID: 25 }
+          ];
+          rows = [["88", "1", "55", "zomato", "ZOM-LIVE-999", "999", "placed", null, null, null, "[]"]];
+        }
+      } else if (/INSERT INTO aggregator_orders[\s\S]*RETURNING \*/i.test(q)) {
+        globalThis._aggCreatedExt = String(params[3]);
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "order_id", dataTypeID: 23 },
+          { name: "platform", dataTypeID: 25 }, { name: "external_order_id", dataTypeID: 25 }, { name: "external_short_code", dataTypeID: 25 },
+          { name: "aggregator_status", dataTypeID: 25 }, { name: "net_payout", dataTypeID: 1700 }
+        ];
+        rows = [["88", "1", "55", String(params[2]), String(params[3]), String(params[4]), String(params[5]), String(params[14])]];
+      } else if (/FROM aggregator_orders ao[\s\S]*WHERE ao\.id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "order_id", dataTypeID: 23 },
+          { name: "platform", dataTypeID: 25 }, { name: "external_order_id", dataTypeID: 25 }, { name: "external_short_code", dataTypeID: 25 },
+          { name: "aggregator_status", dataTypeID: 25 }, { name: "customer_name", dataTypeID: 25 }, { name: "customer_phone", dataTypeID: 25 },
+          { name: "subtotal", dataTypeID: 1700 }, { name: "tax_amount", dataTypeID: 1700 }, { name: "discount_amount", dataTypeID: 1700 },
+          { name: "packaging_charge", dataTypeID: 1700 }, { name: "grand_total", dataTypeID: 1700 }, { name: "status_history_json", dataTypeID: 25 }
+        ];
+        rows = [["88", "1", "55", "zomato", "ZOM-LIVE-999", "999", "placed", "Ananya", "9876543210", "320", "16", "0", "25", "361", "[]"]];
+      } else if (/FROM aggregator_orders WHERE id =/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "order_id", dataTypeID: 23 }, { name: "prep_time_mins", dataTypeID: 23 }];
+        rows = [["88", "1", "55", "20"]];
+      } else if (/UPDATE aggregator_orders[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "order_id", dataTypeID: 23 },
+          { name: "platform", dataTypeID: 25 }, { name: "external_order_id", dataTypeID: 25 },
+          { name: "aggregator_status", dataTypeID: 25 }, { name: "rider_name", dataTypeID: 25 }, { name: "rider_otp", dataTypeID: 25 }
+        ];
+        rows = [["88", "1", "55", "zomato", "ZOM-LIVE-999", String(params[0] || "accepted"), "Srinivas Rider", "4821"]];
+      } else if (/INSERT INTO kot_tickets[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "kot_number", dataTypeID: 25 }, { name: "round_no", dataTypeID: 23 }, { name: "status", dataTypeID: 25 }];
+        rows = [["91", "KOT-0055", "1", "pending"]];
+      } else if (/INSERT INTO kot_items[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "item_name", dataTypeID: 25 }, { name: "quantity", dataTypeID: 23 }];
+        rows = [["1", "Chicken Dum Biryani", "1"]];
+      } else if (/FROM order_items[\s\S]*sent_to_kot = false/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "item_name", dataTypeID: 25 }, { name: "food_type", dataTypeID: 25 },
+          { name: "variant", dataTypeID: 25 }, { name: "quantity", dataTypeID: 23 }, { name: "notes", dataTypeID: 25 }
+        ];
+        rows = [["1", "Chicken Dum Biryani", "non_veg", "Regular", "1", null]];
+      } else if (/FROM aggregator_orders ao/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "order_id", dataTypeID: 23 },
+          { name: "platform", dataTypeID: 25 }, { name: "external_order_id", dataTypeID: 25 }, { name: "external_short_code", dataTypeID: 25 },
+          { name: "aggregator_status", dataTypeID: 25 }, { name: "grand_total", dataTypeID: 1700 }, { name: "net_payout", dataTypeID: 1700 },
+          { name: "order_number", dataTypeID: 25 }, { name: "customer_name", dataTypeID: 25 }, { name: "restaurant_name", dataTypeID: 25 }
+        ];
+        rows = [["88", "1", "55", "zomato", "ZOM-LIVE-999", "999", "delivered", "361", "290.6", "ZOM-0055", "Ananya", "Sree Akshaya Inn"]];
+      } else if (/FROM aggregator_webhook_logs/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "platform", dataTypeID: 25 }, { name: "event_type", dataTypeID: 25 }, { name: "http_status", dataTypeID: 23 }];
+        rows = [["1", "zomato", "order_created", "200"]];
+      } else if (/SELECT \* FROM bills WHERE order_id =/i.test(q) || /SELECT id FROM bills WHERE order_id =/i.test(q)) {
+        fields = []; rows = [];
       } else if (/SELECT \* FROM bills WHERE id =/i.test(q)) {
         fields = [
           { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
@@ -967,6 +1044,103 @@ async function run() {
       }
     }
     console.log("   OK (All Edit routes and UI edit buttons verified across Floors, Tables, Bookings, Dishes, Categories, Stock, Suppliers, Purchases, Staff, Guests, Expenses, Restaurants, Users & Bills)");
+
+    console.log("16. Verifying Multi-Restaurant Zomato & Swiggy Webhook, Tracking & KOT Sync...");
+    delete globalThis._aggCreatedExt;
+    const { MENU_ITEMS: freshCatalogItems } = require("../shared/menuCatalog");
+    assert(freshCatalogItems.some((m) => m.key === "pos_aggregators" && m.label.includes("Zomato")), "menuCatalog must register pos_aggregators");
+    assert(posMod.includes("renderAggregatorsUI") && posMod.includes("editAggBtn") && posMod.includes("ZOMATO") && posMod.includes("SWIGGY"), "POS module must include Zomato & Swiggy hub + KDS badges");
+
+    const aggCfgRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-config-save", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ restaurant_id: 1, zomato_enabled: true, swiggy_enabled: true, zomato_restaurant_id: "ZOM-OUT-1", swiggy_restaurant_id: "SWG-OUT-1" })
+      }),
+      env: {}
+    });
+    assert.strictEqual(aggCfgRes.status, 200);
+
+    // Invalid webhook signature MUST be rejected with 401
+    const badWhRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-webhook&platform=zomato&r=1", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-webhook-secret": "wrong_secret" },
+        body: JSON.stringify({ external_order_id: "ZOM-BAD", items: [{ name: "Chicken Dum Biryani", quantity: 1 }] })
+      }),
+      env: {}
+    });
+    assert.strictEqual(badWhRes.status, 401);
+
+    // Valid Zomato webhook order creates iPOS order
+    const zomOrderPayload = {
+      external_order_id: "ZOM-LIVE-999",
+      customer_name: "Ananya",
+      customer_phone: "9876543210",
+      delivery_address: "Near V.S.M College",
+      items: [{ menu_item_id: 101, name: "Chicken Dum Biryani", quantity: 1, unit_price: 320 }]
+    };
+    const goodZomWh = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-webhook&platform=zomato&r=1", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-webhook-secret": "zom_sec_test" },
+        body: JSON.stringify(zomOrderPayload)
+      }),
+      env: {}
+    });
+    assert.strictEqual(goodZomWh.status, 200);
+    const zomWhData = await goodZomWh.json();
+    assert.strictEqual(zomWhData.created, true);
+    assert.strictEqual(zomWhData.external_order_id, "ZOM-LIVE-999");
+
+    // Idempotent Swiggy-style HMAC signed rider update webhook
+    const riderUpdateBody = { external_order_id: "ZOM-LIVE-999", event: "rider_assigned", rider_name: "Srinivas Rider", rider_otp: "4821" };
+    const hmacHex = cryptoNode.createHmac("sha256", "zom_sec_test").update(JSON.stringify(riderUpdateBody)).digest("hex");
+    const updZomWh = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-webhook&platform=zomato&r=1", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-zomato-signature": `sha256=${hmacHex}` },
+        body: JSON.stringify(riderUpdateBody)
+      }),
+      env: {}
+    });
+    assert.strictEqual(updZomWh.status, 200);
+    const updWhData = await updZomWh.json();
+    assert.strictEqual(updWhData.created, false);
+
+    // Accept -> fire KOT, edit rider details, mark delivered, fetch list
+    const accRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-order-status", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ id: 88, status: "accepted" })
+      }),
+      env: {}
+    });
+    assert.strictEqual(accRes.status, 200);
+    const accData = await accRes.json();
+    assert(accData.kot && accData.kot.kot_number === "KOT-0055", "Accepting aggregator order must fire KOT");
+
+    const aggEditRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-order-edit", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ id: 88, rider_name: "Srinivas Rider", rider_otp: "4821", prep_time_mins: 20, packaging_charge: 25 })
+      }),
+      env: {}
+    });
+    assert.strictEqual(aggEditRes.status, 200);
+
+    const listAggRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=aggregator-orders-list&restaurant_id=1&status=all", {
+        headers: { authorization: `Bearer ${adminToken}` }
+      }),
+      env: {}
+    });
+    assert.strictEqual(listAggRes.status, 200);
+    const listAggData = await listAggRes.json();
+    assert(listAggData.orders.length >= 1 && listAggData.summary.zomato_orders >= 1);
+    console.log("   OK (Zomato & Swiggy webhook security, HMAC verification, idempotent rider sync, KOT firing & hub verified)");
     } finally {
       for (const [k, v] of Object.entries(prevSamsungEnv)) {
         if (v === undefined) delete process.env[k];
