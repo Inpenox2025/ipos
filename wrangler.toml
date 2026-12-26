@@ -33,3 +33,6 @@ enabled = true
 # - GMAIL_APP_PASSWORD
 # - ALLOWED_ORIGINS
 
+# ...
+[vars]
+# ...
