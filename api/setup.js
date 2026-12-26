@@ -6,7 +6,8 @@ const { ensureSecurityMonitorSchema, withRequestMonitor } = require("../shared/s
 const { AUDITED_TABLES, ensureAuditColumnsForTables, ensureAuditLogsSchema } = require("../shared/auditTrail");
 const { ensureNotificationsSchema } = require("../shared/notificationCenter");
 const { ensureOtpTable } = require("../shared/settingsHandler");
-const { SREE_AKSHAYA_RESTAURANT, SEED_CATEGORIES, SEED_DISHES, SEED_FLOORS } = require("../shared/seedMenuData");
+const { SREE_AKSHAYA_RESTAURANT, SEED_FLOORS } = require("../shared/seedMenuData");
+const { syncPdfMenuCatalog } = require("../shared/pdfCatalogSync");
 
 module.exports = withRequestMonitor("setup", async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(200).end();
@@ -536,59 +537,12 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
 
     await seedDefaultRoleMenusForRestaurant(sql, seededRestaurantId);
 
-    // Seed Categories & 197 Dishes in batched unnest queries
-    const existingDishes = await sql`
-      SELECT COUNT(*)::int AS cnt FROM menu_items WHERE restaurant_id = ${seededRestaurantId}
-    `;
-    let dishesSeeded = 0;
-    if ((existingDishes[0]?.cnt || 0) === 0) {
-      const insertedCats = await sql`
-        INSERT INTO dish_categories (restaurant_id, name, icon, food_type, sort_order)
-        SELECT ${seededRestaurantId}, v.name, v.icon, v.food_type, v.sort_order
-        FROM unnest(
-          ${SEED_CATEGORIES.map((c) => c.name)}::text[],
-          ${SEED_CATEGORIES.map((c) => c.icon)}::text[],
-          ${SEED_CATEGORIES.map((c) => c.food_type)}::text[],
-          ${SEED_CATEGORIES.map((c) => c.sort_order)}::int[]
-        ) AS v(name, icon, food_type, sort_order)
-        RETURNING id, name
-      `;
-      const catIdByName = new Map(insertedCats.map((c) => [c.name, c.id]));
-
-      const dRest = [], dCat = [], dSku = [], dName = [], dFood = [], dSpice = [], dPrice = [], dFeat = [], dSort = [];
-      for (let i = 0; i < SEED_DISHES.length; i++) {
-        const [catName, dishName, price, foodType, isFeatured, spiceLevel] = SEED_DISHES[i];
-        dRest.push(seededRestaurantId);
-        dCat.push(catIdByName.get(catName) || null);
-        dSku.push(`SAK-${String(i + 1).padStart(3, "0")}`);
-        dName.push(dishName);
-        dFood.push(foodType);
-        dSpice.push(spiceLevel);
-        dPrice.push(price);
-        dFeat.push(Boolean(isFeatured));
-        dSort.push(i + 1);
-      }
-      await sql`
-        INSERT INTO menu_items (
-          restaurant_id, category_id, sku, name, food_type, spice_level,
-          price, gst_rate, prep_time_mins, is_available, is_featured, show_on_landing, sort_order
-        )
-        SELECT v.restaurant_id, v.category_id, v.sku, v.name, v.food_type, v.spice_level,
-               v.price, 5.00, 15, true, v.is_featured, true, v.sort_order
-        FROM unnest(
-          ${dRest}::int[],
-          ${dCat}::int[],
-          ${dSku}::text[],
-          ${dName}::text[],
-          ${dFood}::text[],
-          ${dSpice}::text[],
-          ${dPrice}::numeric[],
-          ${dFeat}::boolean[],
-          ${dSort}::int[]
-        ) AS v(restaurant_id, category_id, sku, name, food_type, spice_level, price, is_featured, sort_order)
-      `;
-      dishesSeeded = SEED_DISHES.length;
-    }
+    // Sync all 11 PDF Categories, 197 Dishes & Compressed HD WebP Dish Photos in DB
+    const pdfSyncStats = await syncPdfMenuCatalog(sql, seededRestaurantId, {
+      overwriteImages: false
+    });
+    const dishesSeeded = pdfSyncStats.dishesAdded;
+    const imagesAttached = pdfSyncStats.imagesAttached;
 
     // Seed Floors & Dining Tables with QR tokens in batched queries
     const existingTables = await sql`
@@ -690,6 +644,7 @@ module.exports = withRequestMonitor("setup", async function handler(req, res) {
         : "iPOS database schema & indexes verified successfully.",
       seeded_restaurant_id: seededRestaurantId,
       dishes_seeded: dishesSeeded,
+      images_attached: imagesAttached,
       tables_seeded: tablesSeeded,
       users_seeded: usersSeeded
     });

@@ -6,6 +6,7 @@ const { toSafeInt, toSafeNum, canAccessRestaurant, resolveTargetRestaurantId, is
 const { withRequestMonitor } = require("../shared/securityMonitor");
 const { MODULE_AUDIT_TABLES, ensureAuditColumnsForTables } = require("../shared/auditTrail");
 const { safeEmitNotification } = require("../shared/notificationCenter");
+const { syncPdfMenuCatalog } = require("../shared/pdfCatalogSync");
 
 module.exports = withRequestMonitor("inventory", async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(200).end();
@@ -366,6 +367,26 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
       }
       await sql`UPDATE menu_items SET is_active = false, modified_by = ${user.id}, modified_at = NOW() WHERE id = ${id}`;
       return res.status(200).json({ success: true, message: "Dish deleted" });
+    }
+
+    if (action === "sync-pdf-catalog") {
+      if (!["superadmin", "storeadmin", "inventory"].includes(String(user.role || "").toLowerCase())) {
+        return res.status(403).json({ error: "Only Superadmin, Store Admin, or Inventory Manager can sync PDF catalog" });
+      }
+      const targetRest = isSuper ? (toSafeInt(req.body?.restaurant_id || req.query?.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
+      if (!(await canAccessRestaurant(sql, user, targetRest))) {
+        return res.status(403).json({ error: "Restaurant access denied" });
+      }
+      const stats = await syncPdfMenuCatalog(sql, targetRest, {
+        overwriteImages: Boolean(req.body?.overwrite_images),
+        userId: user.id,
+        username: user.username
+      });
+      return res.status(200).json({
+        success: true,
+        ...stats,
+        message: `PDF Menu Synced: ${stats.categoriesAdded} new categories, ${stats.dishesAdded} new dishes, ${stats.imagesAttached} compressed HD dish photos stored in DB.`
+      });
     }
 
     // 3. KITCHEN RAW MATERIALS STOCK

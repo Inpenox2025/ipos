@@ -231,7 +231,8 @@ async function run() {
     NEON_DATABASE_URL: process.env.NEON_DATABASE_URL,
     POSTGRES_URL: process.env.POSTGRES_URL,
     POSTGRES_URL_NON_POOLING: process.env.POSTGRES_URL_NON_POOLING,
-    VERCEL: process.env.VERCEL
+    VERCEL: process.env.VERCEL,
+    JWT_SECRET: process.env.JWT_SECRET
   };
   const origFetch = globalThis.fetch;
   try {
@@ -259,6 +260,15 @@ async function run() {
     assert(String(redactRes.payload?.reason || "").includes("[REDACTED_DATABASE_URL]"), "Must substitute [REDACTED_DATABASE_URL]");
 
     // 9c. Quoted DATABASE_URL + batched Neon dry-run (must be < 100 queries, seeding 197 dishes & 13 tables)
+    const parsePgArrayParam = (p) => {
+      if (Array.isArray(p)) return p;
+      if (typeof p === "string" && p.startsWith("{") && p.endsWith("}")) {
+        const inner = p.slice(1, -1).trim();
+        return inner ? inner.split(",").map((s) => s.replace(/^"|"$/g, "")) : [];
+      }
+      return [];
+    };
+
     process.env.DATABASE_URL = '"postgres://user:pass@ep-mock.neon.tech/neondb?sslmode=require"';
     let queryCount = 0;
     globalThis.fetch = async (_url, opts) => {
@@ -270,7 +280,7 @@ async function run() {
       let fields = [];
       let rows = [];
       if (/INSERT INTO menu_categories[\s\S]*RETURNING id, category_key/i.test(q)) {
-        const keys = Array.isArray(params[0]) ? params[0] : [];
+        const keys = parsePgArrayParam(params[0]);
         fields = [{ name: "id", dataTypeID: 23 }, { name: "category_key", dataTypeID: 25 }];
         rows = keys.map((k, idx) => [String(idx + 1), String(k)]);
       } else if (/SELECT id FROM restaurants ORDER BY id ASC LIMIT 1/i.test(q)) {
@@ -283,15 +293,19 @@ async function run() {
         fields = [{ name: "cnt", dataTypeID: 23 }];
         rows = [["0"]];
       } else if (/INSERT INTO dish_categories[\s\S]*RETURNING id, name/i.test(q)) {
-        const names = Array.isArray(params[1]) ? params[1] : [];
+        const names = parsePgArrayParam(params[1]);
         fields = [{ name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }];
         rows = names.map((n, idx) => [String(idx + 1), String(n)]);
+      } else if (/UPDATE menu_items AS mi[\s\S]*RETURNING mi\.id/i.test(q)) {
+        const skus = parsePgArrayParam(params[2]);
+        fields = [{ name: "id", dataTypeID: 23 }];
+        rows = skus.map((_, idx) => [String(idx + 1)]);
       } else if (/INSERT INTO floors[\s\S]*RETURNING id, name/i.test(q)) {
-        const names = Array.isArray(params[1]) ? params[1] : [];
+        const names = parsePgArrayParam(params[1]);
         fields = [{ name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }];
         rows = names.map((n, idx) => [String(idx + 1), String(n)]);
       } else if (/INSERT INTO staff[\s\S]*RETURNING id, staff_code/i.test(q)) {
-        const codes = Array.isArray(params[1]) ? params[1] : [];
+        const codes = parsePgArrayParam(params[1]);
         fields = [{ name: "id", dataTypeID: 23 }, { name: "staff_code", dataTypeID: 25 }];
         rows = codes.map((c, idx) => [String(idx + 1), String(c)]);
       } else if (/INSERT INTO staff[\s\S]*RETURNING id/i.test(q)) {
@@ -309,10 +323,82 @@ async function run() {
     assert.strictEqual(okRes.statusCode, 200, `Expected 200 from setup, got ${okRes.statusCode}: ${JSON.stringify(okRes.payload)}`);
     assert.strictEqual(okRes.payload?.success, true);
     assert.strictEqual(okRes.payload?.dishes_seeded, SEED_DISHES.length);
+    assert.strictEqual(okRes.payload?.images_attached, SEED_DISHES.length);
     assert.strictEqual(okRes.payload?.tables_seeded, 13);
     assert.strictEqual(okRes.payload?.users_seeded, true);
     assert(queryCount < 100, `Expected < 100 batched queries for /api/setup, got ${queryCount}`);
-    console.log(`   OK (/api/setup fresh seed completed in ${queryCount} batched queries, missing-env & redaction verified)`);
+    console.log(`   OK (/api/setup fresh seed completed in ${queryCount} batched queries, missing-env, redaction & ${okRes.payload.images_attached} WebP images verified)`);
+
+    console.log("10. Verifying PDF WebP dish image bank & 197-dish sync handler...");
+    const { DISH_IMAGE_BANK, resolveDishImageKey } = require("../shared/seedDishImages");
+    for (const [imgKey, entry] of Object.entries(DISH_IMAGE_BANK)) {
+      const fChk = validateAndNormalizeUpload(entry.fullDataUrl, { mode: "image", label: `${imgKey}_full` });
+      const tChk = validateAndNormalizeUpload(entry.thumbDataUrl, { mode: "image", label: `${imgKey}_thumb` });
+      assert(fChk.ok && tChk.ok, `Dish image ${imgKey} failed upload validation: ${fChk.error || tChk.error}`);
+    }
+    for (const [catName, dishName, , foodType] of SEED_DISHES) {
+      const resolvedKey = resolveDishImageKey(catName, dishName, foodType);
+      assert(DISH_IMAGE_BANK[resolvedKey], `Unmapped image key ${resolvedKey} for ${dishName}`);
+    }
+
+    const inventoryHandler = require("../api/inventory");
+    const testJwtSecret = "test-jwt-secret-key-2026-strong";
+    process.env.JWT_SECRET = testJwtSecret;
+    const adminToken = signJwtHS256({ id: 2, username: "akshaya_admin", role: "storeadmin", restaurant_id: 1, company_id: 1, jti: "jti-admin", sv: 1 }, testJwtSecret, 3600);
+    const waiterToken = signJwtHS256({ id: 4, username: "waiter1", role: "waiter", restaurant_id: 1, company_id: 1, jti: "jti-waiter", sv: 1 }, testJwtSecret, 3600);
+
+    globalThis.fetch = async (_url, opts) => {
+      const body = JSON.parse(opts?.body || "{}");
+      const q = String(body.query || "");
+      const params = Array.isArray(body.params) ? body.params : [];
+      let fields = [];
+      let rows = [];
+      if (/FROM users u[\s\S]*WHERE u\.id =/i.test(q)) {
+        const uid = Number(params[2]);
+        fields = [
+          { name: "id", dataTypeID: 23 },
+          { name: "is_active", dataTypeID: 16 },
+          { name: "session_version", dataTypeID: 23 },
+          { name: "last_logout_at", dataTypeID: 25 },
+          { name: "is_revoked", dataTypeID: 16 }
+        ];
+        rows = [[String(uid || 2), "t", "1", null, "f"]];
+      } else if (/INSERT INTO dish_categories[\s\S]*RETURNING id, name/i.test(q)) {
+        const names = parsePgArrayParam(params[1]);
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }];
+        rows = names.map((n, idx) => [String(idx + 1), String(n)]);
+      } else if (/UPDATE menu_items AS mi[\s\S]*RETURNING mi\.id/i.test(q)) {
+        const skus = parsePgArrayParam(params[2]);
+        fields = [{ name: "id", dataTypeID: 23 }];
+        rows = skus.map((_, idx) => [String(idx + 1)]);
+      }
+      return { ok: true, status: 200, json: async () => ({ fields, rows }) };
+    };
+
+    const waiterSync = await handleCloudflareRequest(inventoryHandler, {
+      request: new Request("https://ipos.pages.dev/api/inventory?action=sync-pdf-catalog", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${waiterToken}` },
+        body: JSON.stringify({ restaurant_id: 1 })
+      }),
+      env: {}
+    });
+    assert.strictEqual(waiterSync.status, 403, "Waiter must be forbidden from bulk catalog sync");
+
+    const adminSync = await handleCloudflareRequest(inventoryHandler, {
+      request: new Request("https://ipos.pages.dev/api/inventory?action=sync-pdf-catalog", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ restaurant_id: 1 })
+      }),
+      env: {}
+    });
+    assert.strictEqual(adminSync.status, 200);
+    const syncData = await adminSync.json();
+    assert.strictEqual(syncData.success, true);
+    assert.strictEqual(syncData.dishesAdded, SEED_DISHES.length);
+    assert.strictEqual(syncData.imagesAttached, SEED_DISHES.length);
+    console.log(`   OK (${Object.keys(DISH_IMAGE_BANK).length} WebP dish photos validated, ${syncData.dishesAdded} dishes + ${syncData.imagesAttached} images synced via RBAC-protected API)`);
   } finally {
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {

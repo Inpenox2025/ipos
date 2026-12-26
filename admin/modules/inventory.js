@@ -39,7 +39,10 @@ async function renderMenuItemsUI(sub) {
         <h3 style="font-size:16px;font-weight:700;">🍲 Restaurant Menu Inventory &amp; Landing Showcase</h3>
         <p style="font-size:12.5px;color:var(--text3);">Dish photos are compressed losslessly to HD WebP and stored inside PostgreSQL for landing page &amp; QR menu.</p>
       </div>
-      <button class="btn btn-primary" id="addDishBtn">+ Add New Dish</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-secondary" id="syncPdfCatalogBtn">📸 Sync PDF Menu &amp; Photos</button>
+        <button class="btn btn-primary" id="addDishBtn">+ Add New Dish</button>
+      </div>
     </div>
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
@@ -255,6 +258,30 @@ async function renderMenuItemsUI(sub) {
   }
 
   on("addDishBtn", "click", () => openDishModal(null));
+  on("syncPdfCatalogBtn", "click", async () => {
+    if (!(await confirmDialog("Sync PDF Menu & Compressed Photos?", "This adds any missing dishes from the Sree Akshaya Inn menu PDF and stores visually-lossless compressed HD WebP food photos in PostgreSQL for items without photos."))) return;
+    const btn = document.getElementById("syncPdfCatalogBtn");
+    const orig = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ Syncing Photos to DB...";
+    try {
+      const res = await fetch(`${API_BASE}/inventory?action=sync-pdf-catalog`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ restaurant_id: targetRest })
+      });
+      const d = await res.json();
+      if (!res.ok || !d.success) throw new Error(d.error || "Sync failed");
+      showToast(d.message, "success");
+      if (d.categoriesAdded > 0) return renderMenuItemsUI(sub);
+      pager.reload(1);
+    } catch (err) {
+      showToast(err.message || "PDF sync failed", "error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
+  });
   document.getElementById("dishSearchInp").addEventListener("input", () => pager.reload(1));
   document.getElementById("dishCatFilter").addEventListener("change", () => pager.reload(1));
   document.getElementById("dishDietFilter").addEventListener("change", () => pager.reload(1));
