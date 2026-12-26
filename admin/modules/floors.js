@@ -4,10 +4,10 @@
 
 window.renderFloorsModule = async function (tabKey, container) {
   const tabs = [
-    { key: "tbl_floor_map", label: "Live Floor & Table Map", icon: "🗺️" },
-    { key: "tbl_manage", label: "Manage Floors & Tables", icon: "🪑" },
-    { key: "tbl_qr_codes", label: "Table QR Codes & Print", icon: "📷" },
-    { key: "tbl_bookings", label: "Table Reservations", icon: "📅" }
+    { key: "tbl_floor_map", label: "Live Table View", icon: "🗺️" },
+    { key: "tbl_manage", label: "Edit Halls & Tables", icon: "🪑" },
+    { key: "tbl_qr_codes", label: "Print Table QR Codes", icon: "📷" },
+    { key: "tbl_bookings", label: "Table Bookings", icon: "📅" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }
@@ -248,7 +248,7 @@ async function renderTableQrPrintUI(sub) {
         <button class="btn btn-secondary" id="printAllQrThermalBtn">🧾 Print Thermal QR Stickers</button>
       </div>
     </div>
-    <div id="qrCardsGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;">Loading QR codes...</div>
+    <div id="qrCardsGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px;">Loading QR codes...</div>
   `;
 
   async function load() {

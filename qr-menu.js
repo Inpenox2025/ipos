@@ -29,6 +29,34 @@
     return "🔺";
   }
 
+  function catEmoji(catName) {
+    const s = String(catName || "").toLowerCase();
+    if (s.includes("soup")) return "🥣";
+    if (s.includes("biryani")) return "🍚";
+    if (s.includes("fried rice")) return "🥡";
+    if (s.includes("bread")) return "🫓";
+    if (s.includes("tandoori")) return "🔥";
+    if (s.includes("curry") || s.includes("curries")) return "🍛";
+    if (s.includes("starter")) return "🍗";
+    return "🍽️";
+  }
+
+  // Light / Dark theme synced across Landing, QR Menu & Admin
+  (function initMenuTheme() {
+    const btn = document.getElementById("menuThemeBtn");
+    const saved = localStorage.getItem("ipos_theme") || "dark";
+    function apply(t) {
+      document.documentElement.setAttribute("data-theme", t);
+      localStorage.setItem("ipos_theme", t);
+      if (btn) btn.textContent = t === "dark" ? "☀️" : "🌙";
+    }
+    apply(saved);
+    btn?.addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") || "dark";
+      apply(cur === "dark" ? "light" : "dark");
+    });
+  })();
+
   async function initMenu() {
     const qs = new URLSearchParams({ action: "public-menu" });
     if (paramRest) qs.set("r", paramRest);
@@ -140,9 +168,9 @@
         <div class="dish-row">
           ${d.image_url
             ? `<img class="dish-thumb" src="${esc(d.image_url)}" alt="${esc(d.name)}" loading="lazy">`
-            : `<div class="dish-thumb">🍲</div>`}
+            : `<div class="dish-thumb">${catEmoji(d.category_name)}</div>`}
           <div class="dish-info">
-            <div class="dish-meta">${dietIcon(d.food_type)} ${esc(d.category_name || "")} • ⏱️ ${d.prep_time_mins || 15}m</div>
+            <div class="dish-meta">${dietIcon(d.food_type)} ${esc(d.category_name || "Special")} • ⏱️ ${d.prep_time_mins || 15}m</div>
             <div class="dish-name">${esc(d.name)}</div>
             <div class="dish-price">₹${Number(d.price).toFixed(0)}</div>
           </div>
@@ -222,6 +250,9 @@
   }
 
   document.getElementById("openCartBtn")?.addEventListener("click", openCartModal);
+  document.getElementById("cartModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "cartModal") document.getElementById("cartModal").style.display = "none";
+  });
   document.getElementById("closeCartModal")?.addEventListener("click", () => {
     document.getElementById("cartModal").style.display = "none";
   });

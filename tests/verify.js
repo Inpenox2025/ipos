@@ -342,8 +342,12 @@ async function run() {
     }
 
     const inventoryHandler = require("../api/inventory");
+    const ordersHandler = require("../api/orders");
+    const posHandler = require("../api/pos");
+    const superHandler = require("../api/super");
     const testJwtSecret = "test-jwt-secret-key-2026-strong";
     process.env.JWT_SECRET = testJwtSecret;
+    const superToken = signJwtHS256({ id: 1, username: "superadmin", role: "superadmin", restaurant_id: null, company_id: null, jti: "jti-super", sv: 1, ctx: "olddesktopctx001" }, testJwtSecret, 3600);
     const adminToken = signJwtHS256({ id: 2, username: "akshaya_admin", role: "storeadmin", restaurant_id: 1, company_id: 1, jti: "jti-admin", sv: 1 }, testJwtSecret, 3600);
     const waiterToken = signJwtHS256({ id: 4, username: "waiter1", role: "waiter", restaurant_id: 1, company_id: 1, jti: "jti-waiter", sv: 1 }, testJwtSecret, 3600);
 
@@ -351,6 +355,12 @@ async function run() {
       const body = JSON.parse(opts?.body || "{}");
       const q = String(body.query || "");
       const params = Array.isArray(body.params) ? body.params : [];
+      for (let i = 0; i < params.length; i++) {
+        const p = params[i];
+        if (typeof p === "object" && p !== null && !Array.isArray(p)) {
+          throw new Error(`Nested non-primitive Neon SQL param at $${i + 1} in query: ${q.slice(0, 120)}`);
+        }
+      }
       let fields = [];
       let rows = [];
       if (/FROM users u[\s\S]*WHERE u\.id =/i.test(q)) {
@@ -363,6 +373,9 @@ async function run() {
           { name: "is_revoked", dataTypeID: 16 }
         ];
         rows = [[String(uid || 2), "t", "1", null, "f"]];
+      } else if (/SELECT COUNT\(\*\)::int AS cnt FROM/i.test(q)) {
+        fields = [{ name: "cnt", dataTypeID: 23 }];
+        rows = [["0"]];
       } else if (/INSERT INTO dish_categories[\s\S]*RETURNING id, name/i.test(q)) {
         const names = parsePgArrayParam(params[1]);
         fields = [{ name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }];
@@ -399,6 +412,35 @@ async function run() {
     assert.strictEqual(syncData.dishesAdded, SEED_DISHES.length);
     assert.strictEqual(syncData.imagesAttached, SEED_DISHES.length);
     console.log(`   OK (${Object.keys(DISH_IMAGE_BANK).length} WebP dish photos validated, ${syncData.dishesAdded} dishes + ${syncData.imagesAttached} images synced via RBAC-protected API)`);
+
+    console.log("11. Checking Neon flat SQL params, DevTools UA-switch session resilience & Light Mode menu...");
+    const sqlRoutes = [
+      [inventoryHandler, "https://ipos.pages.dev/api/inventory?action=items-list&restaurant_id=all&page=1&limit=12&search=&category_id=&food_type=all"],
+      [ordersHandler, "https://ipos.pages.dev/api/orders?action=list&restaurant_id=all&page=1&limit=10"],
+      [ordersHandler, "https://ipos.pages.dev/api/orders?action=pending-review-list&restaurant_id=all"],
+      [ordersHandler, "https://ipos.pages.dev/api/orders?action=kot-list&status=active"],
+      [posHandler, "https://ipos.pages.dev/api/pos?action=bills-list&restaurant_id=all&page=1&limit=10"],
+      [superHandler, "https://ipos.pages.dev/api/super?action=restaurants-list&page=1&limit=10"]
+    ];
+    for (const [h, url] of sqlRoutes) {
+      const r = await handleCloudflareRequest(h, {
+        request: new Request(url, {
+          method: "GET",
+          headers: {
+            authorization: `Bearer ${superToken}`,
+            "user-agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) Chrome/120.0 Mobile"
+          }
+        }),
+        env: {}
+      });
+      assert.strictEqual(r.status, 200, `${url} returned ${r.status}`);
+    }
+    const menuHtmlSrc = fs.readFileSync(path.join(ROOT, "menu.html"), "utf8");
+    assert(menuHtmlSrc.includes('[data-theme="light"]') && menuHtmlSrc.includes('id="menuThemeBtn"'), "menu.html must support Light Mode & toggle button");
+    const { MENU_CATEGORIES, MENU_ITEMS } = require("../shared/menuCatalog");
+    assert(MENU_CATEGORIES.some((c) => c.label === "Billing & Kitchen Orders"), "Expected friendly menu category labels");
+    assert(MENU_ITEMS.some((m) => m.label === "Dishes & Photos"), "Expected friendly menu item labels");
+    console.log("   OK (All 6 paginated/filtered Neon SQL queries verified flat, DevTools UA-switch 200 OK & Light Mode /menu verified)");
   } finally {
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {

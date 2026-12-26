@@ -125,15 +125,13 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
       const foodType = String(req.query.food_type || "").trim().toLowerCase();
       const availFilter = String(req.query.available || "").trim().toLowerCase();
 
-      const whereCond = sql`
-        mi.is_active = true
-        AND (${!restId} OR mi.restaurant_id = ${restId})
-        AND (${!categoryId} OR mi.category_id = ${categoryId})
-        AND (${!foodType || foodType === "all"} OR LOWER(mi.food_type) = ${foodType})
-        AND (${availFilter !== "true"} OR mi.is_available = true)
-        AND (${availFilter !== "false"} OR mi.is_available = false)
-        AND (${!searchPattern} OR mi.name ILIKE ${searchPattern} OR mi.sku ILIKE ${searchPattern} OR dc.name ILIKE ${searchPattern})
-      `;
+      const noRest = !restId;
+      const noCat = !categoryId;
+      const noFood = !foodType || foodType === "all";
+      const onlyAvail = availFilter === "true";
+      const onlyUnavail = availFilter === "false";
+      const noSearch = !searchPattern;
+      const searchPat = searchPattern || "";
 
       if (!pg.isPaged) {
         const items = await sql`
@@ -147,7 +145,13 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
           FROM menu_items mi
           LEFT JOIN dish_categories dc ON mi.category_id = dc.id
           LEFT JOIN restaurants r ON mi.restaurant_id = r.id
-          WHERE ${whereCond}
+          WHERE mi.is_active = true
+            AND (${noRest} OR mi.restaurant_id = ${restId})
+            AND (${noCat} OR mi.category_id = ${categoryId})
+            AND (${noFood} OR LOWER(mi.food_type) = ${foodType})
+            AND (${!onlyAvail} OR mi.is_available = true)
+            AND (${!onlyUnavail} OR mi.is_available = false)
+            AND (${noSearch} OR mi.name ILIKE ${searchPat} OR mi.sku ILIKE ${searchPat} OR dc.name ILIKE ${searchPat})
           ORDER BY dc.sort_order ASC NULLS LAST, mi.sort_order ASC, mi.id ASC
         `;
         const mapped = items.map((it) => ({
@@ -163,7 +167,13 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
           SELECT COUNT(*)::int AS cnt
           FROM menu_items mi
           LEFT JOIN dish_categories dc ON mi.category_id = dc.id
-          WHERE ${whereCond}
+          WHERE mi.is_active = true
+            AND (${noRest} OR mi.restaurant_id = ${restId})
+            AND (${noCat} OR mi.category_id = ${categoryId})
+            AND (${noFood} OR LOWER(mi.food_type) = ${foodType})
+            AND (${!onlyAvail} OR mi.is_available = true)
+            AND (${!onlyUnavail} OR mi.is_available = false)
+            AND (${noSearch} OR mi.name ILIKE ${searchPat} OR mi.sku ILIKE ${searchPat} OR dc.name ILIKE ${searchPat})
         `,
         sql`
           SELECT mi.id, mi.restaurant_id, mi.category_id, mi.sku, mi.name, mi.description,
@@ -176,7 +186,13 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
           FROM menu_items mi
           LEFT JOIN dish_categories dc ON mi.category_id = dc.id
           LEFT JOIN restaurants r ON mi.restaurant_id = r.id
-          WHERE ${whereCond}
+          WHERE mi.is_active = true
+            AND (${noRest} OR mi.restaurant_id = ${restId})
+            AND (${noCat} OR mi.category_id = ${categoryId})
+            AND (${noFood} OR LOWER(mi.food_type) = ${foodType})
+            AND (${!onlyAvail} OR mi.is_available = true)
+            AND (${!onlyUnavail} OR mi.is_available = false)
+            AND (${noSearch} OR mi.name ILIKE ${searchPat} OR mi.sku ILIKE ${searchPat} OR dc.name ILIKE ${searchPat})
           ORDER BY dc.sort_order ASC NULLS LAST, mi.sort_order ASC, mi.id ASC
           LIMIT ${pg.limit} OFFSET ${pg.offset}
         `

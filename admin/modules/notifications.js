@@ -5,9 +5,9 @@
 window.renderNotificationsModule = async function (_tabKey, container) {
   container.innerHTML = `
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-        <h3>🔔 Notifications &amp; Live Order Alerts</h3>
-        <div style="display:flex;gap:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+        <h3>🔔 Alerts &amp; Live Order Notifications</h3>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-secondary btn-sm" id="ncMarkAllBtn">✓ Mark All Read</button>
           <button class="btn btn-outline btn-sm" id="ncClearReadBtn">🗑️ Clear Read</button>
         </div>

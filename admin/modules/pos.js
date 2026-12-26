@@ -4,10 +4,10 @@
 
 window.renderPosModule = async function (tabKey, container) {
   const tabs = [
-    { key: "pos_billing", label: "Quick POS & Billing", icon: "🧾" },
-    { key: "pos_qr_review", label: "QR Order Review Queue", icon: "📲" },
-    { key: "pos_kot", label: "Kitchen KOT & KDS", icon: "🔥" },
-    { key: "pos_bills", label: "Settled Bills & Invoices", icon: "🖨️" }
+    { key: "pos_billing", label: "Quick Billing", icon: "🧾" },
+    { key: "pos_qr_review", label: "QR Customer Orders", icon: "📲" },
+    { key: "pos_kot", label: "Kitchen Screen (KOT)", icon: "🔥" },
+    { key: "pos_bills", label: "Past Bills & Receipts", icon: "🖨️" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }
@@ -56,8 +56,8 @@ async function renderQuickPosBilling(sub) {
       <!-- LEFT: MENU CATALOG -->
       <div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <input type="search" id="posDishSearch" class="form-input" style="flex:1;min-width:190px;" placeholder="🔍 Search Biryani, Paneer, Chicken...">
-          <select id="posCatFilter" class="form-select" style="width:auto;min-width:160px;">
+          <input type="search" id="posDishSearch" class="form-input" style="flex:1;min-width:0;" placeholder="🔍 Search Biryani, Paneer, Chicken...">
+          <select id="posCatFilter" class="form-select" style="width:auto;min-width:140px;">
             <option value="all">All Categories</option>
             ${categories.map((c) => `<option value="${c.id}">${esc(c.icon || "")} ${esc(c.name)}</option>`).join("")}
           </select>
@@ -84,7 +84,7 @@ async function renderQuickPosBilling(sub) {
         <div style="font-weight:700;font-size:13px;margin-bottom:6px;">🛒 New Items to Add / KOT</div>
         <div id="posCartList" style="max-height:210px;overflow-y:auto;margin-bottom:10px;"></div>
 
-        <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:8px;">
+        <div class="form-grid" style="gap:8px;">
           <input id="posCustName" class="form-input" placeholder="Guest Name (optional)">
           <input id="posCustPhone" class="form-input" placeholder="Phone (optional)">
         </div>
@@ -387,7 +387,7 @@ async function renderQrReviewQueue(sub) {
           </table>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <input type="text" class="form-input qrNoteInp" data-order="${o.id}" value="${esc(o.notes || "")}" placeholder="Kitchen note..." style="flex:1;min-width:200px;">
+          <input type="text" class="form-input qrNoteInp" data-order="${o.id}" value="${esc(o.notes || "")}" placeholder="Kitchen note..." style="flex:1;min-width:0;">
           <button class="btn btn-success qrApproveBtn" data-id="${o.id}">✅ Approve &amp; Print KOT</button>
           <button class="btn btn-danger qrRejectBtn" data-id="${o.id}">❌ Reject</button>
         </div>

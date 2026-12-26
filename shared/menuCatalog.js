@@ -1,59 +1,59 @@
-const CATALOG_VERSION = "20261226_ipos_v1";
+const CATALOG_VERSION = "20261226_ipos_v2";
 
 const MENU_CATEGORIES = [
-  { key: "superadmin", label: "Superadmin Control", icon: "🛡️", sort: 0 },
-  { key: "analytics", label: "Store Analytics & Reports", icon: "📊", sort: 1 },
-  { key: "pos", label: "POS, QR Orders & KOT", icon: "🍽️", sort: 2 },
-  { key: "floors", label: "Floors, Tables & QR", icon: "🪑", sort: 3 },
-  { key: "inventory", label: "Menu & Inventory", icon: "📦", sort: 4 },
-  { key: "staff", label: "Staff, Guests & Cash", icon: "👥", sort: 5 },
-  { key: "general", label: "Account & Alerts", icon: "⚙️", sort: 6 }
+  { key: "superadmin", label: "Owner & Platform", icon: "🛡️", sort: 0 },
+  { key: "analytics", label: "Business Reports", icon: "📊", sort: 1 },
+  { key: "pos", label: "Billing & Kitchen Orders", icon: "🍽️", sort: 2 },
+  { key: "floors", label: "Tables & Bookings", icon: "🪑", sort: 3 },
+  { key: "inventory", label: "Menu & Stock", icon: "📦", sort: 4 },
+  { key: "staff", label: "Staff & Expenses", icon: "👥", sort: 5 },
+  { key: "general", label: "My Account", icon: "⚙️", sort: 6 }
 ];
 
 const MENU_ITEMS = [
-  // Superadmin Control
-  { cat: "superadmin", key: "sa_dashboard", label: "Executive Dashboard", icon: "📈", sort: 0 },
-  { cat: "superadmin", key: "sa_restaurants", label: "Restaurants & Branches", icon: "🏪", sort: 1 },
-  { cat: "superadmin", key: "sa_menu_mapping", label: "Roles & Menu Control", icon: "🔐", sort: 2 },
-  { cat: "superadmin", key: "sa_users", label: "User Accounts", icon: "👤", sort: 3 },
-  { cat: "superadmin", key: "sa_controls", label: "Thermal & System Settings", icon: "⚙️", sort: 4 },
-  { cat: "superadmin", key: "sa_login_logs", label: "Security & Login Logs", icon: "🛡️", sort: 5, superadminOnly: true },
-  { cat: "superadmin", key: "sa_server_monitor", label: "Server & API Monitor", icon: "📡", sort: 6, superadminOnly: true },
-  { cat: "superadmin", key: "sa_audit_logs", label: "Action & Audit Logs", icon: "📜", sort: 7, superadminOnly: true },
+  // Owner & Platform
+  { cat: "superadmin", key: "sa_dashboard", label: "All Branches Overview", icon: "📈", sort: 0 },
+  { cat: "superadmin", key: "sa_restaurants", label: "Manage Restaurants", icon: "🏪", sort: 1 },
+  { cat: "superadmin", key: "sa_menu_mapping", label: "Staff Access & Permissions", icon: "🔐", sort: 2 },
+  { cat: "superadmin", key: "sa_users", label: "Team Logins & Users", icon: "👤", sort: 3 },
+  { cat: "superadmin", key: "sa_controls", label: "Printer & Bill Settings", icon: "⚙️", sort: 4 },
+  { cat: "superadmin", key: "sa_login_logs", label: "Login History", icon: "🛡️", sort: 5, superadminOnly: true },
+  { cat: "superadmin", key: "sa_server_monitor", label: "System Health", icon: "📡", sort: 6, superadminOnly: true },
+  { cat: "superadmin", key: "sa_audit_logs", label: "Activity History", icon: "📜", sort: 7, superadminOnly: true },
 
-  // Store Analytics & Reports
-  { cat: "analytics", key: "store_dashboard", label: "Store Dashboard", icon: "📊", sort: 0 },
-  { cat: "analytics", key: "rpt_sales", label: "Sales & Order Reports", icon: "💰", sort: 1 },
-  { cat: "analytics", key: "rpt_items", label: "Dish & Category Analytics", icon: "🍛", sort: 2 },
-  { cat: "analytics", key: "rpt_gst", label: "GST & Tax Ledger", icon: "📑", sort: 3 },
+  // Business Reports
+  { cat: "analytics", key: "store_dashboard", label: "Today's Summary", icon: "📊", sort: 0 },
+  { cat: "analytics", key: "rpt_sales", label: "Daily Sales Report", icon: "💰", sort: 1 },
+  { cat: "analytics", key: "rpt_items", label: "Best Selling Dishes", icon: "🍛", sort: 2 },
+  { cat: "analytics", key: "rpt_gst", label: "Tax & GST Summary", icon: "📑", sort: 3 },
 
-  // POS, Orders & KOT
-  { cat: "pos", key: "pos_billing", label: "Quick POS & Billing", icon: "🧾", sort: 0 },
-  { cat: "pos", key: "pos_qr_review", label: "QR Order Review Queue", icon: "📲", sort: 1 },
-  { cat: "pos", key: "pos_kot", label: "Kitchen KOT & KDS", icon: "🔥", sort: 2 },
-  { cat: "pos", key: "pos_bills", label: "Settled Bills & Invoices", icon: "🖨️", sort: 3 },
+  // Billing & Kitchen Orders
+  { cat: "pos", key: "pos_billing", label: "Quick Billing", icon: "🧾", sort: 0 },
+  { cat: "pos", key: "pos_qr_review", label: "QR Customer Orders", icon: "📲", sort: 1 },
+  { cat: "pos", key: "pos_kot", label: "Kitchen Screen (KOT)", icon: "🔥", sort: 2 },
+  { cat: "pos", key: "pos_bills", label: "Past Bills & Receipts", icon: "🖨️", sort: 3 },
 
-  // Floors, Tables & Bookings
-  { cat: "floors", key: "tbl_floor_map", label: "Live Floor & Table Map", icon: "🗺️", sort: 0 },
-  { cat: "floors", key: "tbl_manage", label: "Manage Floors & Tables", icon: "🪑", sort: 1 },
-  { cat: "floors", key: "tbl_qr_codes", label: "Table QR Codes & Print", icon: "📷", sort: 2 },
-  { cat: "floors", key: "tbl_bookings", label: "Table Reservations", icon: "📅", sort: 3 },
+  // Tables & Bookings
+  { cat: "floors", key: "tbl_floor_map", label: "Live Table View", icon: "🗺️", sort: 0 },
+  { cat: "floors", key: "tbl_manage", label: "Edit Halls & Tables", icon: "🪑", sort: 1 },
+  { cat: "floors", key: "tbl_qr_codes", label: "Print Table QR Codes", icon: "📷", sort: 2 },
+  { cat: "floors", key: "tbl_bookings", label: "Table Bookings", icon: "📅", sort: 3 },
 
-  // Menu & Inventory
-  { cat: "inventory", key: "inv_menu_items", label: "Menu Items & Photos", icon: "🍲", sort: 0 },
-  { cat: "inventory", key: "inv_categories", label: "Menu Categories", icon: "🏷️", sort: 1 },
-  { cat: "inventory", key: "inv_stock", label: "Kitchen Stock & Raw Items", icon: "🥬", sort: 2 },
-  { cat: "inventory", key: "inv_suppliers", label: "Suppliers & Purchases", icon: "🚚", sort: 3 },
+  // Menu & Stock
+  { cat: "inventory", key: "inv_menu_items", label: "Dishes & Photos", icon: "🍲", sort: 0 },
+  { cat: "inventory", key: "inv_categories", label: "Food Categories", icon: "🏷️", sort: 1 },
+  { cat: "inventory", key: "inv_stock", label: "Raw Ingredients Stock", icon: "🥬", sort: 2 },
+  { cat: "inventory", key: "inv_suppliers", label: "Vendors & Purchases", icon: "🚚", sort: 3 },
 
-  // Staff, Guests & Cash
-  { cat: "staff", key: "hr_staff", label: "Staff & Waiters", icon: "🧑‍🍳", sort: 0 },
-  { cat: "staff", key: "hr_customers", label: "Guests & Customers", icon: "🧑", sort: 1 },
-  { cat: "staff", key: "acc_expenses", label: "Expenses & Cash Drawer", icon: "💸", sort: 2 },
+  // Staff & Expenses
+  { cat: "staff", key: "hr_staff", label: "Waiters & Staff", icon: "🧑‍🍳", sort: 0 },
+  { cat: "staff", key: "hr_customers", label: "Customer Directory", icon: "🧑", sort: 1 },
+  { cat: "staff", key: "acc_expenses", label: "Daily Expenses & Cash", icon: "💸", sort: 2 },
 
-  // General
+  // My Account
   { cat: "general", key: "gen_settings", label: "My Profile", icon: "👤", sort: 0, grantExistingRolesOnFirstSeed: true },
-  { cat: "general", key: "gen_security", label: "Security & Password Reset", icon: "🔑", sort: 1, grantExistingRolesOnFirstSeed: true },
-  { cat: "general", key: "gen_notifications", label: "Notifications Center", icon: "🔔", sort: 2, grantExistingRolesOnFirstSeed: true }
+  { cat: "general", key: "gen_security", label: "Change Password", icon: "🔑", sort: 1, grantExistingRolesOnFirstSeed: true },
+  { cat: "general", key: "gen_notifications", label: "Alerts & Notifications", icon: "🔔", sort: 2, grantExistingRolesOnFirstSeed: true }
 ];
 
 const DEFAULT_ROLE_MENU_MAP = {
@@ -175,6 +175,17 @@ async function ensureMenuCatalogSynced(sql, options = {}) {
           ) AS v(menu_key, category_id, menu_label, icon, sort_order)
           WHERE m.menu_key = v.menu_key
         `;
+        await sql`
+          UPDATE role_menu_mappings AS rmm SET
+            menu_label = v.menu_label,
+            menu_icon = v.icon
+          FROM unnest(
+            ${toUpdate.map((m) => m.key)}::text[],
+            ${toUpdate.map((m) => m.label)}::text[],
+            ${toUpdate.map((m) => m.icon)}::text[]
+          ) AS v(menu_key, menu_label, icon)
+          WHERE rmm.menu_key = v.menu_key
+        `.catch(() => {});
       }
 
       await sql`

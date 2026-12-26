@@ -359,14 +359,18 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
       const status = String(req.query.status || "").trim().toLowerCase();
       const reviewStatus = String(req.query.review_status || "").trim().toLowerCase();
 
-      const whereCond = sql`
-        (${!restId} OR o.restaurant_id = ${restId})
-        AND (${!status || status === "all"} OR o.status = ${status})
-        AND (${!reviewStatus || reviewStatus === "all"} OR o.review_status = ${reviewStatus})
-      `;
+      const noRest = !restId;
+      const noStatus = !status || status === "all";
+      const noReview = !reviewStatus || reviewStatus === "all";
 
       const [cntRows, orders] = await Promise.all([
-        sql`SELECT COUNT(*)::int AS cnt FROM orders o WHERE ${whereCond}`,
+        sql`
+          SELECT COUNT(*)::int AS cnt
+          FROM orders o
+          WHERE (${noRest} OR o.restaurant_id = ${restId})
+            AND (${noStatus} OR o.status = ${status})
+            AND (${noReview} OR o.review_status = ${reviewStatus})
+        `,
         pg.isPaged
           ? sql`
               SELECT o.*, dt.table_code, f.name AS floor_name, r.name AS restaurant_name,
@@ -376,7 +380,9 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
               LEFT JOIN dining_tables dt ON o.table_id = dt.id
               LEFT JOIN floors f ON o.floor_id = f.id
               LEFT JOIN restaurants r ON o.restaurant_id = r.id
-              WHERE ${whereCond}
+              WHERE (${noRest} OR o.restaurant_id = ${restId})
+                AND (${noStatus} OR o.status = ${status})
+                AND (${noReview} OR o.review_status = ${reviewStatus})
               ORDER BY o.id DESC
               LIMIT ${pg.limit} OFFSET ${pg.offset}
             `
@@ -388,7 +394,9 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
               LEFT JOIN dining_tables dt ON o.table_id = dt.id
               LEFT JOIN floors f ON o.floor_id = f.id
               LEFT JOIN restaurants r ON o.restaurant_id = r.id
-              WHERE ${whereCond}
+              WHERE (${noRest} OR o.restaurant_id = ${restId})
+                AND (${noStatus} OR o.status = ${status})
+                AND (${noReview} OR o.review_status = ${reviewStatus})
               ORDER BY o.id DESC
               LIMIT 100
             `
@@ -764,12 +772,8 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
     // KITCHEN KOT LIST & KDS WORKFLOW
     if (action === "kot-list") {
       const statusFilter = String(req.query.status || "active").toLowerCase();
-      const whereStatus =
-        statusFilter === "active"
-          ? sql`k.status IN ('pending', 'preparing', 'ready')`
-          : statusFilter === "all"
-            ? sql`TRUE`
-            : sql`k.status = ${statusFilter}`;
+      const isActiveKot = statusFilter === "active";
+      const isAllKot = statusFilter === "all";
 
       const kots = await sql`
         SELECT k.*, o.order_number, o.source, o.customer_name,
@@ -778,7 +782,7 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
         LEFT JOIN orders o ON k.order_id = o.id
         LEFT JOIN restaurants r ON k.restaurant_id = r.id
         WHERE (${!restId} OR k.restaurant_id = ${restId})
-          AND ${whereStatus}
+          AND (${isAllKot} OR (${isActiveKot} AND k.status IN ('pending', 'preparing', 'ready')) OR (${!isActiveKot && !isAllKot} AND k.status = ${statusFilter}))
         ORDER BY k.id DESC
         LIMIT 80
       `;

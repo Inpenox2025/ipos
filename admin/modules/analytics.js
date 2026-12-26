@@ -7,10 +7,10 @@ window.renderAnalyticsModule = async function (tabKey, container) {
   if (tabKey === "store_dashboard") return renderStoreDashboard(container);
 
   const tabs = [
-    { key: "store_dashboard", label: "Store Dashboard", icon: "📊" },
-    { key: "rpt_sales", label: "Sales & Order Reports", icon: "💰" },
-    { key: "rpt_items", label: "Dish & Category Analytics", icon: "🍛" },
-    { key: "rpt_gst", label: "GST & Tax Ledger", icon: "📑" }
+    { key: "store_dashboard", label: "Today's Summary", icon: "📊" },
+    { key: "rpt_sales", label: "Daily Sales Report", icon: "💰" },
+    { key: "rpt_items", label: "Best Selling Dishes", icon: "🍛" },
+    { key: "rpt_gst", label: "Tax & GST Summary", icon: "📑" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }
@@ -35,8 +35,8 @@ async function renderStoreDashboard(container) {
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;">📊 Store Analytics Dashboard</h2>
-          <p style="font-size:12.5px;color:var(--text3);">Live store revenue, table turnover, QR orders &amp; top selling dishes</p>
+          <h2 style="font-size:18px;font-weight:700;">📊 Today's Store Summary</h2>
+          <p style="font-size:12.5px;color:var(--text3);">Live daily sales, table occupancy, QR orders &amp; top dishes</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <input type="date" id="stStart" class="form-input" style="width:auto;" value="${firstDay}">
@@ -60,7 +60,7 @@ async function renderStoreDashboard(container) {
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px;">
         <div>
           <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;">🏆 Top 10 Best-Selling Dishes</h3>
           <div class="table-container">

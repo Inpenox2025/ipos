@@ -5,10 +5,10 @@
 
 window.renderInventoryModule = async function (tabKey, container) {
   const tabs = [
-    { key: "inv_menu_items", label: "Menu Items & Photos", icon: "🍲" },
-    { key: "inv_categories", label: "Menu Categories", icon: "🏷️" },
-    { key: "inv_stock", label: "Kitchen Stock & Raw Items", icon: "🥬" },
-    { key: "inv_suppliers", label: "Suppliers & Purchases", icon: "🚚" }
+    { key: "inv_menu_items", label: "Dishes & Photos", icon: "🍲" },
+    { key: "inv_categories", label: "Food Categories", icon: "🏷️" },
+    { key: "inv_stock", label: "Raw Ingredients Stock", icon: "🥬" },
+    { key: "inv_suppliers", label: "Vendors & Purchases", icon: "🚚" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }
@@ -46,7 +46,7 @@ async function renderMenuItemsUI(sub) {
     </div>
 
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-      <input type="search" id="dishSearchInp" class="form-input" style="max-width:260px;" placeholder="🔍 Search dish name or SKU...">
+      <input type="search" id="dishSearchInp" class="form-input" style="flex:1 1 200px;max-width:280px;" placeholder="🔍 Search dish name or SKU...">
       <select id="dishCatFilter" class="form-select" style="width:auto;">
         <option value="">All Categories</option>
         ${categories.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
@@ -79,6 +79,10 @@ async function renderMenuItemsUI(sub) {
       const diet = document.getElementById("dishDietFilter")?.value || "all";
       const res = await fetch(`${API_BASE}/inventory?action=items-list&restaurant_id=${effRest}&page=${page}&limit=${limit}&search=${q}&category_id=${cat}&food_type=${diet}`, { headers: authHeaders(), signal });
       const d = await res.json();
+      if (!res.ok || !d.success) {
+        showToast(d.error || `Failed to load dishes (HTTP ${res.status})`, "error");
+        return { items: [], total: 0 };
+      }
       return { items: d.items || [], total: d.pagination?.total ?? (d.items || []).length };
     },
     renderRow: (d) => {

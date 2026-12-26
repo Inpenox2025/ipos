@@ -4,9 +4,9 @@
 
 window.renderStaffModule = async function (tabKey, container) {
   const tabs = [
-    { key: "hr_staff", label: "Staff & Waiters", icon: "🧑‍🍳" },
-    { key: "hr_customers", label: "Guests & Customers", icon: "🧑" },
-    { key: "acc_expenses", label: "Expenses & Cash Drawer", icon: "💸" }
+    { key: "hr_staff", label: "Waiters & Staff", icon: "🧑‍🍳" },
+    { key: "hr_customers", label: "Customer Directory", icon: "🧑" },
+    { key: "acc_expenses", label: "Daily Expenses & Cash", icon: "💸" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }

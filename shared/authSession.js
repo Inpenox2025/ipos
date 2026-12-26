@@ -396,17 +396,21 @@ async function verifySessionToken(req, sql) {
 
   let decoded = null;
   try {
-    const secret = await resolveSigningSecret(sql);
+    let secret = await resolveSigningSecret(sql);
     decoded = verifyJwtHS256(token, secret);
+    if (!decoded && sql && hasLiveDbEnv() && !isMockOrTestSqlEnv()) {
+      const envSecret = String(process.env.JWT_SECRET || "").trim();
+      if (!envSecret || envSecret === LEGACY_FALLBACK_JWT_SECRET || envSecret.length < 16) {
+        runtimeJwtSecretCache = null;
+        runtimeSecretPromise = null;
+        secret = await resolveSigningSecret(sql);
+        decoded = verifyJwtHS256(token, secret);
+      }
+    }
   } catch (_) {
     return null;
   }
   if (!decoded || !decoded.id) return null;
-
-  if (decoded.ctx && req?.headers?.["user-agent"]) {
-    const reqCtx = buildDeviceContextHash(req);
-    if (reqCtx && reqCtx !== decoded.ctx) return null;
-  }
 
   if (sql && shouldEnforceDbSessionCheck(sql)) {
     try {

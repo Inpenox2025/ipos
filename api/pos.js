@@ -222,18 +222,23 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
     if (action === "bills-list") {
       const pg = parsePaginationParams(req, 10, 200);
       const searchPattern = buildSafeIlikePattern(req);
-      const whereCond = sql`
-        (${!restId} OR b.restaurant_id = ${restId})
-        AND (${!searchPattern} OR b.bill_number ILIKE ${searchPattern} OR b.customer_name ILIKE ${searchPattern} OR b.customer_phone ILIKE ${searchPattern} OR b.table_code ILIKE ${searchPattern})
-      `;
+      const noRest = !restId;
+      const noSearch = !searchPattern;
+      const searchPat = searchPattern || "";
       const [cntRows, bills] = await Promise.all([
-        sql`SELECT COUNT(*)::int AS cnt FROM bills b WHERE ${whereCond}`,
+        sql`
+          SELECT COUNT(*)::int AS cnt
+          FROM bills b
+          WHERE (${noRest} OR b.restaurant_id = ${restId})
+            AND (${noSearch} OR b.bill_number ILIKE ${searchPat} OR b.customer_name ILIKE ${searchPat} OR b.customer_phone ILIKE ${searchPat} OR b.table_code ILIKE ${searchPat})
+        `,
         pg.isPaged
           ? sql`
               SELECT b.*, r.name AS restaurant_name
               FROM bills b
               LEFT JOIN restaurants r ON b.restaurant_id = r.id
-              WHERE ${whereCond}
+              WHERE (${noRest} OR b.restaurant_id = ${restId})
+                AND (${noSearch} OR b.bill_number ILIKE ${searchPat} OR b.customer_name ILIKE ${searchPat} OR b.customer_phone ILIKE ${searchPat} OR b.table_code ILIKE ${searchPat})
               ORDER BY b.id DESC
               LIMIT ${pg.limit} OFFSET ${pg.offset}
             `
@@ -241,7 +246,8 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
               SELECT b.*, r.name AS restaurant_name
               FROM bills b
               LEFT JOIN restaurants r ON b.restaurant_id = r.id
-              WHERE ${whereCond}
+              WHERE (${noRest} OR b.restaurant_id = ${restId})
+                AND (${noSearch} OR b.bill_number ILIKE ${searchPat} OR b.customer_name ILIKE ${searchPat} OR b.customer_phone ILIKE ${searchPat} OR b.table_code ILIKE ${searchPat})
               ORDER BY b.id DESC
               LIMIT 100
             `

@@ -10,10 +10,10 @@ window.renderSuperPanelModule = async function (tabKey, container) {
   if (tabKey === "sa_audit_logs") return renderAuditLogsUI(container);
 
   const tabs = [
-    { key: "sa_restaurants", label: "Restaurants & Branches", icon: "🏪" },
-    { key: "sa_menu_mapping", label: "Roles & Menu Control", icon: "🔐" },
-    { key: "sa_users", label: "User Accounts", icon: "👤" },
-    { key: "sa_controls", label: "Thermal & System Settings", icon: "⚙️" }
+    { key: "sa_restaurants", label: "Manage Restaurants", icon: "🏪" },
+    { key: "sa_menu_mapping", label: "Staff Access & Permissions", icon: "🔐" },
+    { key: "sa_users", label: "Team Logins & Users", icon: "👤" },
+    { key: "sa_controls", label: "Printer & Bill Settings", icon: "⚙️" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }
@@ -43,8 +43,8 @@ async function renderSuperDashboard(container) {
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
         <div>
-          <h2 style="font-size:18px;font-weight:700;">📈 Superadmin Multi-Restaurant Executive Dashboard</h2>
-          <p style="font-size:12.5px;color:var(--text3);">Consolidated revenue, table occupancy, QR orders &amp; profit across restaurants</p>
+          <h2 style="font-size:18px;font-weight:700;">📈 All Branches Overview</h2>
+          <p style="font-size:12.5px;color:var(--text3);">Revenue, table occupancy, customer phone orders &amp; profit across all branches</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <input type="date" id="saStart" class="form-input" style="width:auto;" value="${firstDay}">
@@ -315,7 +315,7 @@ async function renderMenuMappingUI(sub) {
         <button class="btn btn-outline" id="mxResetBtn" style="display:none;">🔄 Reset User Override</button>
       </div>
     </div>
-    <div id="mxGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;">Loading...</div>
+    <div id="mxGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:14px;">Loading...</div>
   `;
 
   const restSel = document.getElementById("mxRest");

@@ -5,7 +5,7 @@
 window.renderSettingsModule = async function (tabKey, container) {
   const tabs = [
     { key: "gen_settings", label: "My Profile", icon: "👤" },
-    { key: "gen_security", label: "Security & Email OTP Reset", icon: "🔑" }
+    { key: "gen_security", label: "Change Password", icon: "🔑" }
   ];
   const bar = window.renderModuleSubTabsBar(tabs, tabKey);
   if (!bar.activeKey) { container.innerHTML = bar.html; return; }

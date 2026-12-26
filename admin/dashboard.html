@@ -9,7 +9,7 @@
   <link rel="manifest" href="/admin/pos.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/admin/dashboard.css?v=20261226_v1">
+  <link rel="stylesheet" href="/admin/dashboard.css?v=20261226_v2">
 </head>
 <body>
   <div class="sidebar-overlay" id="sidebarOverlay"></div>
@@ -27,13 +27,14 @@
     <div class="sidebar-footer">
       <div class="user-info">
         <div class="user-avatar" id="headerAvatar">U</div>
-        <div>
+        <div class="user-meta">
           <div class="user-name" id="userName">User</div>
           <div class="user-role-row">
             <span class="user-role" id="userRole">role</span>
             <span class="online-status-pill"><span class="online-dot"></span> Online</span>
           </div>
         </div>
+        <button type="button" class="sidebar-logout-icon" id="sidebarLogoutBtn" title="Sign Out">🚪</button>
       </div>
     </div>
   </aside>
@@ -46,9 +47,9 @@
       </div>
       <div class="topbar-right">
         <div class="topbar-quick-actions" id="topbarQuickActions" style="display:none;">
-          <button type="button" class="topbar-quick-btn is-sale" id="topbarQuickPosBtn" style="display:none;">+ Quick POS</button>
+          <button type="button" class="topbar-quick-btn is-sale" id="topbarQuickPosBtn" style="display:none;">+ Quick Bill</button>
           <button type="button" class="topbar-quick-btn is-qr" id="topbarQrReviewBtn" style="display:none;">
-            📲 QR Queue <span class="qr-pill-count" id="topbarQrCount" style="display:none;">0</span>
+            📲 QR Orders <span class="qr-pill-count" id="topbarQrCount" style="display:none;">0</span>
           </button>
         </div>
 
@@ -94,6 +95,6 @@
     </div>
   </div>
 
-  <script src="/admin/dashboard.js?v=20261226_v1"></script>
+  <script src="/admin/dashboard.js?v=20261226_v2"></script>
 </body>
 </html>

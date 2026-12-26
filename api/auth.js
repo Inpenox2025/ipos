@@ -65,8 +65,8 @@ async function loadEffectiveMenusForUser(sql, user) {
   const restId = user.restaurant_id ? parseInt(user.restaurant_id, 10) : null;
   if (restId) {
     const mapped = await sql`
-      SELECT m.menu_key, COALESCE(rmm.menu_label, m.menu_label) AS menu_label,
-             COALESCE(rmm.menu_icon, m.icon) AS icon, m.sort_order,
+      SELECT m.menu_key, m.menu_label AS menu_label,
+             m.icon AS icon, m.sort_order,
              mc.category_key, mc.category_label, mc.icon AS category_icon, mc.sort_order AS cat_sort
       FROM role_menu_mappings rmm
       JOIN menus m ON rmm.menu_key = m.menu_key

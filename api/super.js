@@ -205,9 +205,6 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
     if (action === "restaurants-list" || action === "companies-list") {
       const pg = parsePaginationParams(req, 10);
       const userRestId = toSafeInt(user.restaurant_id);
-      const baseWhere = isSuper
-        ? sql`TRUE`
-        : sql`(r.id = ${userRestId} OR r.parent_restaurant_id = ${userRestId})`;
 
       if (!pg.isPaged) {
         const rows = await sql`
@@ -220,14 +217,18 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
                  p.name AS parent_name, r.created_at
           FROM restaurants r
           LEFT JOIN restaurants p ON r.parent_restaurant_id = p.id
-          WHERE ${baseWhere}
+          WHERE (${isSuper} OR r.id = ${userRestId} OR r.parent_restaurant_id = ${userRestId})
           ORDER BY r.id ASC
         `;
         return res.status(200).json({ success: true, restaurants: rows, companies: rows });
       }
 
       const [cntRows, rows] = await Promise.all([
-        sql`SELECT COUNT(*)::int AS cnt FROM restaurants r WHERE ${baseWhere}`,
+        sql`
+          SELECT COUNT(*)::int AS cnt
+          FROM restaurants r
+          WHERE (${isSuper} OR r.id = ${userRestId} OR r.parent_restaurant_id = ${userRestId})
+        `,
         sql`
           SELECT r.id, r.parent_restaurant_id, r.name, r.slug, r.tagline, r.gstin, r.pan, r.fssai_no,
                  r.address, r.city, r.state, r.state_code, r.pincode, r.phone, r.email, r.website,
@@ -238,7 +239,7 @@ module.exports = withRequestMonitor("super", async function handler(req, res) {
                  p.name AS parent_name, r.created_at
           FROM restaurants r
           LEFT JOIN restaurants p ON r.parent_restaurant_id = p.id
-          WHERE ${baseWhere}
+          WHERE (${isSuper} OR r.id = ${userRestId} OR r.parent_restaurant_id = ${userRestId})
           ORDER BY r.id ASC
           LIMIT ${pg.limit} OFFSET ${pg.offset}
         `

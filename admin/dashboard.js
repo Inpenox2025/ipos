@@ -776,7 +776,6 @@ function renderSidebar() {
       </div>
     `;
   }
-  html += `<div class="nav-divider"></div><a href="#" class="nav-item" id="navLogout"><span>🚪</span><span>Logout</span></a>`;
   nav.innerHTML = html;
 
   nav.querySelectorAll(".nav-category").forEach((btn) => {
@@ -793,7 +792,6 @@ function renderSidebar() {
       switchTab(a.dataset.tab);
     });
   });
-  on("navLogout", "click", (e) => { e.preventDefault(); logout(); });
 }
 
 function switchTab(tabKey) {
@@ -818,6 +816,9 @@ function switchTab(tabKey) {
   document.getElementById("sidebarOverlay")?.classList.remove("open");
 
   const ca = document.getElementById("contentArea");
+  ca.classList.remove("tab-anim");
+  void ca.offsetWidth;
+  ca.classList.add("tab-anim");
   ca.innerHTML = `<div class="loading-spinner"><div class="spinner"></div> Loading...</div>`;
   window.renderModuleTab(tabKey, ca);
 }
@@ -962,7 +963,7 @@ window.logout = logout;
 
 // ═══════════════ BOOTSTRAP ═══════════════
 function loadModules() {
-  const ver = "20261226_v1";
+  const ver = "20261226_v2";
   const files = [
     "/admin/modules/super-panel.js",
     "/admin/modules/analytics.js",
@@ -1013,6 +1014,7 @@ function loadModules() {
     document.getElementById("sidebarOverlay")?.classList.remove("open");
   });
   on("logoutBtn", "click", () => logout(false));
+  on("sidebarLogoutBtn", "click", () => logout(false));
   on("notifBellBtn", "click", (e) => { e.stopPropagation(); toggleNotifDrawer(); });
 
   const dEl = document.getElementById("topbarDate");
