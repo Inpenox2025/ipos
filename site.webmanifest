@@ -1,0 +1,15 @@
+{
+  "name": "Sree Akshaya Inn — Cloud iPOS",
+  "short_name": "iPOS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#b91c1c",
+  "icons": [
+    {
+      "src": "/assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

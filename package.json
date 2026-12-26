@@ -1,0 +1,25 @@
+{
+  "name": "ipos-restaurant",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sree Akshaya Inn & Multi-Restaurant Cloud POS — Inventory, QR Table Ordering, KOT Thermal Printing, Floor Management, Analytics",
+  "scripts": {
+    "dev": "node dev-server.js",
+    "start": "node dev-server.js",
+    "cf:dev": "npx wrangler pages dev .",
+    "cf:deploy": "npx wrangler pages deploy .",
+    "build": "node scripts/build-static.js",
+    "vercel-build": "node scripts/build-static.js",
+    "test": "node tests/verify.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.0",
+    "bcryptjs": "^2.4.3",
+    "express": "^4.19.2",
+    "nodemailer": "^6.9.16",
+    "worker-mailer": "^1.2.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

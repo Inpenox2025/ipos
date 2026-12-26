@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Allow: /menu.html
+Disallow: /admin/
+Disallow: /api/
+Disallow: /shared/
+Disallow: /lib/
+Disallow: /functions/

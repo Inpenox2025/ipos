@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sree Akshaya Inn Family Restaurant — Authentic Dining, Online Table Booking & Cloud POS</title>
+  <meta name="description" content="Sree Akshaya Inn Family Restaurant, Main Road Near V.S.M College, Ramachandrapuram. Authentic Veg & Non-Veg Soups, Starters, Curries, Biryanis, Tandoori & Sri Akshaya Catering Services. Book a table online or scan QR at your table.">
+  <meta name="theme-color" content="#991b1b">
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="manifest" href="/site.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/landing.css?v=20261226_v1">
+</head>
+<body>
+  <!-- HEADER -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand">
+        <span class="brand-emblem" id="brandLogo">🍽️</span>
+        <div>
+          <div class="brand-name" id="brandName">Sree Akshaya Inn</div>
+          <div class="brand-sub" id="brandSub">Family Restaurant • Ramachandrapuram</div>
+        </div>
+      </a>
+      <nav class="nav-links">
+        <a href="#menu">Menu Showcase</a>
+        <a href="#book-table">Book a Table</a>
+        <a href="#catering">Catering</a>
+        <a href="/menu.html" class="nav-pill">QR Menu Preview</a>
+        <a href="/admin" class="btn btn-gold btn-sm">POS / Staff Login</a>
+        <button type="button" class="theme-btn" id="landingThemeBtn" title="Toggle Dark/Light Theme">🌙</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="hero-glow"></div>
+    <div class="container hero-grid">
+      <div class="hero-copy">
+        <div class="hero-badges">
+          <span class="pill-badge gold">⏱️ Every Order Takes 15mins</span>
+          <span class="pill-badge">📍 <span id="heroCity">Ramachandrapuram</span></span>
+        </div>
+        <h1 id="heroTitle">Royal Family Dining, Crafted Fresh in <span>15 Minutes</span></h1>
+        <p class="hero-desc" id="heroDesc">
+          Welcome to <strong id="heroRestName">Sree Akshaya Inn Family Restaurant</strong> — Main Road, Near V.S.M College, Ramachandrapuram. Explore our signature Biryanis, sizzling Tandoori, Andhra curries, reserve your table online, or scan your table QR to order right from your seat.
+        </p>
+        <div class="hero-actions">
+          <a href="#menu" class="btn btn-gold btn-lg">🍲 Explore Live Menu</a>
+          <a href="#book-table" class="btn btn-outline btn-lg">📅 Book a Table</a>
+          <a href="/admin" class="btn btn-ghost btn-lg">🧾 Staff POS Login →</a>
+        </div>
+        <div class="hero-meta">
+          <div>
+            <strong id="heroPhone">95533 28899, 88866 56111</strong>
+            <span>Table Reservations & Catering</span>
+          </div>
+          <div>
+            <strong id="heroDishCount">190+ Dishes</strong>
+            <span>Fresh Veg, Egg & Non-Veg Kitchen</span>
+          </div>
+          <div>
+            <strong>AC Dining & Party Cabins</strong>
+            <span>Instant QR Table Ordering</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-card">
+        <div class="hero-card-header">
+          <span>🏆 Signature Specials</span>
+          <select id="branchSelect" class="branch-select" style="display:none;" aria-label="Select Restaurant Branch"></select>
+        </div>
+        <div id="heroFeaturedList" class="featured-mini-list">
+          <div class="mini-skeleton">Loading live restaurant showcase...</div>
+        </div>
+        <div class="hero-card-footer">
+          <a href="#book-table" class="btn btn-gold" style="width:100%;justify-content:center;">Reserve Your Table Now</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- LIVE MENU SHOWCASE -->
+  <section id="menu" class="section">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">LIVE KITCHEN INVENTORY &amp; PHOTOS</span>
+          <h2>Explore Our Menu Showcase</h2>
+          <p class="section-sub">Real-time dish availability &amp; compressed HD photos straight from our restaurant kitchen.</p>
+        </div>
+        <div class="menu-filters">
+          <input type="search" id="menuSearchInput" class="search-input" placeholder="🔍 Search Biryani, Paneer, Chicken 65...">
+          <div class="diet-pills">
+            <button type="button" class="diet-pill active" data-diet="all">All</button>
+            <button type="button" class="diet-pill" data-diet="veg">🟢 Veg</button>
+            <button type="button" class="diet-pill" data-diet="non_veg">🔺 Non-Veg</button>
+            <button type="button" class="diet-pill" data-diet="egg">🟡 Egg</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="categoryTabs" class="category-tabs"></div>
+      <div id="menuGrid" class="menu-grid">
+        <div class="empty-box">Loading menu showcase...</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ONLINE TABLE BOOKING -->
+  <section id="book-table" class="section section-alt">
+    <div class="container booking-grid">
+      <div class="booking-info">
+        <span class="eyebrow">INSTANT RESERVATIONS</span>
+        <h2>Book Your Table Online</h2>
+        <p>Skip the wait for family dinners, celebrations, and group lunches. Select your preferred floor, date, and time slot — our host desk confirms immediately and reserves your table on the floor map.</p>
+
+        <div class="floor-highlights" id="bookingFloorCards">
+          <div class="floor-pill-card">❄️ AC Family Dining Hall</div>
+          <div class="floor-pill-card">🪑 Main Dining Floor</div>
+          <div class="floor-pill-card">👑 VIP &amp; Party Cabin</div>
+        </div>
+
+        <div class="lookup-box">
+          <h4>🔎 Already Booked? Check Reservation Status</h4>
+          <div class="lookup-row">
+            <input type="text" id="lookupCodeInput" placeholder="Booking Code (e.g. BK-8A2C1D) or Phone">
+            <button type="button" id="lookupBookingBtn" class="btn btn-outline btn-sm">Check</button>
+          </div>
+          <div id="lookupResult" class="lookup-result"></div>
+        </div>
+      </div>
+
+      <div class="booking-form-card">
+        <h3>📅 Reserve a Table</h3>
+        <form id="tableBookingForm">
+          <div class="form-row-2">
+            <div class="fg">
+              <label for="bkBranch">Restaurant / Branch</label>
+              <select id="bkBranch" required></select>
+            </div>
+            <div class="fg">
+              <label for="bkFloor">Preferred Floor / Zone</label>
+              <select id="bkFloor">
+                <option value="">Any Available Floor</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="fg">
+              <label for="bkName">Guest Name *</label>
+              <input type="text" id="bkName" required placeholder="Your full name">
+            </div>
+            <div class="fg">
+              <label for="bkPhone">Mobile Number *</label>
+              <input type="tel" id="bkPhone" required placeholder="10-digit mobile number">
+            </div>
+          </div>
+          <div class="form-row-3">
+            <div class="fg">
+              <label for="bkDate">Date *</label>
+              <input type="date" id="bkDate" required>
+            </div>
+            <div class="fg">
+              <label for="bkTime">Time Slot *</label>
+              <select id="bkTime" required>
+                <option value="12:00 PM">12:00 PM (Lunch)</option>
+                <option value="01:00 PM">01:00 PM (Lunch)</option>
+                <option value="02:00 PM">02:00 PM (Lunch)</option>
+                <option value="07:00 PM">07:00 PM (Dinner)</option>
+                <option value="07:30 PM" selected>07:30 PM (Dinner)</option>
+                <option value="08:00 PM">08:00 PM (Dinner)</option>
+                <option value="08:30 PM">08:30 PM (Dinner)</option>
+                <option value="09:00 PM">09:00 PM (Dinner)</option>
+                <option value="09:30 PM">09:30 PM (Late Dinner)</option>
+              </select>
+            </div>
+            <div class="fg">
+              <label for="bkGuests">Guests *</label>
+              <input type="number" id="bkGuests" min="1" max="40" value="4" required>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="fg">
+              <label for="bkOccasion">Occasion (Optional)</label>
+              <select id="bkOccasion">
+                <option value="">Casual Family Dining</option>
+                <option value="Birthday">🎂 Birthday Celebration</option>
+                <option value="Anniversary">💐 Anniversary</option>
+                <option value="Family Gathering">👨‍👩‍👧‍👦 Family Gathering</option>
+                <option value="Corporate Lunch">💼 Business / Team Meal</option>
+              </select>
+            </div>
+            <div class="fg">
+              <label for="bkEmail">Email (Optional)</label>
+              <input type="email" id="bkEmail" placeholder="you@example.com">
+            </div>
+          </div>
+          <div class="fg">
+            <label for="bkNotes">Special Requests</label>
+            <input type="text" id="bkNotes" placeholder="Baby chair, Jain preparation, corner booth...">
+          </div>
+          <button type="submit" id="bkSubmitBtn" class="btn btn-gold btn-lg" style="width:100%;justify-content:center;">✅ Confirm Table Booking</button>
+          <div id="bkMessage" class="bk-message" style="display:none;"></div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- CATERING SERVICES -->
+  <section id="catering" class="section">
+    <div class="container">
+      <div class="catering-banner">
+        <div>
+          <span class="eyebrow">SRI AKSHAYA CATERING SERVICES • VEG &amp; NON-VEG</span>
+          <h2>Authentic Catering for Weddings, Functions &amp; Birthdays</h2>
+          <p id="cateringNote">Delicious traditional &amp; Mughlai feast menus delivered fresh and on time for marriages, family functions, and birthday celebrations across Ramachandrapuram &amp; Konaseema.</p>
+          <div class="catering-contact">
+            <span>📍 <strong id="footerAddress">Main Road, Near V.S.M College, Ramachandrapuram</strong></span>
+            <span>📞 <strong id="footerPhone">95533 28899, 88866 56111</strong></span>
+          </div>
+        </div>
+        <div class="catering-cta">
+          <a href="tel:9553328899" class="btn btn-gold btn-lg">📞 Call 95533 28899</a>
+          <a href="/menu.html" class="btn btn-outline btn-lg">📲 Open QR Menu View</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- IMAGE LIGHTBOX MODAL -->
+  <div id="dishLightbox" class="lightbox" style="display:none;">
+    <div class="lightbox-card">
+      <button type="button" id="closeLightbox" class="lightbox-close">&times;</button>
+      <img id="lbImg" src="" alt="" style="display:none;">
+      <div id="lbPlaceholder" class="lb-placeholder">🍲</div>
+      <div class="lb-info">
+        <div id="lbBadges" class="lb-badges"></div>
+        <h3 id="lbTitle"></h3>
+        <p id="lbDesc"></p>
+        <div id="lbPrice" class="lb-price"></div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>© 2026 <span id="copyrightName">Sree Akshaya Inn Family Restaurant</span> • Cloud iPOS</div>
+      <div>
+        <a href="#menu">Menu</a> · <a href="#book-table">Reservations</a> · <a href="/menu.html">QR Menu</a> · <a href="/admin">Staff POS Portal</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/landing.js?v=20261226_v1"></script>
+</body>
+</html>

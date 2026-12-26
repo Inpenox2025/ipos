@@ -1,0 +1,9 @@
+node_modules/
+public/
+functions/
+tests/
+.git/
+.wrangler/
+.env
+.env.*
+*.log

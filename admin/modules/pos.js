@@ -1,0 +1,566 @@
+// ═══════════════════════════════════════════════════
+// POS, QR ORDER REVIEW, KITCHEN KOT & BILLING MODULE
+// ═══════════════════════════════════════════════════
+
+window.renderPosModule = async function (tabKey, container) {
+  const tabs = [
+    { key: "pos_billing", label: "Quick POS & Billing", icon: "🧾" },
+    { key: "pos_qr_review", label: "QR Order Review Queue", icon: "📲" },
+    { key: "pos_kot", label: "Kitchen KOT & KDS", icon: "🔥" },
+    { key: "pos_bills", label: "Settled Bills & Invoices", icon: "🖨️" }
+  ];
+  const bar = window.renderModuleSubTabsBar(tabs, tabKey);
+  if (!bar.activeKey) { container.innerHTML = bar.html; return; }
+
+  container.innerHTML = `<div class="card" style="padding:0;overflow:hidden;">${bar.html}<div class="sub-content-area" id="posSubContent"></div></div>`;
+  container.querySelectorAll(".sub-tab").forEach((b) => b.addEventListener("click", () => window.switchTab(b.dataset.tabkey)));
+
+  const sub = document.getElementById("posSubContent");
+  if (bar.activeKey === "pos_qr_review") return renderQrReviewQueue(sub);
+  if (bar.activeKey === "pos_kot") return renderKotKds(sub);
+  if (bar.activeKey === "pos_bills") return renderSettledBills(sub);
+  return renderQuickPosBilling(sub);
+};
+
+window.registerModuleRoute(["pos_billing", "pos_qr_review", "pos_kot", "pos_bills"], window.renderPosModule);
+
+// 1. QUICK POS & BILLING (DINE-IN TABLE + TAKEAWAY + KOT + SETTLE & FREE TABLE)
+async function renderQuickPosBilling(sub) {
+  const effRest = window.getEffectiveRestaurantId();
+  const targetRest = effRest === "all" ? 1 : effRest;
+
+  const [catRes, itemsRes, tblRes] = await Promise.all([
+    fetch(`${API_BASE}/inventory?action=categories-list&restaurant_id=${targetRest}`, { headers: authHeaders() }),
+    fetch(`${API_BASE}/inventory?action=items-list&restaurant_id=${targetRest}&available=true`, { headers: authHeaders() }),
+    fetch(`${API_BASE}/tables?action=floor-map&restaurant_id=${targetRest}`, { headers: authHeaders() })
+  ]);
+
+  const categories = (await catRes.json()).categories || [];
+  const allItems = (await itemsRes.json()).items || [];
+  const tables = (await tblRes.json()).tables || [];
+
+  const preselectTableId = window._posPreselectTableId || "";
+  window._posPreselectTableId = null;
+
+  let state = {
+    selectedTableId: preselectTableId ? String(preselectTableId) : "",
+    activeOrder: null,
+    activeOrderItems: [],
+    cart: [], // new items to KOT/order
+    activeCat: "all",
+    search: ""
+  };
+
+  sub.innerHTML = `
+    <div class="pos-split">
+      <!-- LEFT: MENU CATALOG -->
+      <div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <input type="search" id="posDishSearch" class="form-input" style="flex:1;min-width:190px;" placeholder="🔍 Search Biryani, Paneer, Chicken...">
+          <select id="posCatFilter" class="form-select" style="width:auto;min-width:160px;">
+            <option value="all">All Categories</option>
+            ${categories.map((c) => `<option value="${c.id}">${esc(c.icon || "")} ${esc(c.name)}</option>`).join("")}
+          </select>
+        </div>
+        <div id="posDishGrid" class="pos-dish-grid"></div>
+      </div>
+
+      <!-- RIGHT: TABLE, RUNNING ORDER, NEW CART & CHECKOUT -->
+      <div class="card" style="background:var(--bg-primary);padding:14px;">
+        <div class="form-group">
+          <label class="form-label">Select Table or Takeaway</label>
+          <select id="posTableSelect" class="form-select">
+            <option value="">🛍️ Takeaway / Counter Parcel</option>
+            ${tables.map((t) => `
+              <option value="${t.id}" ${String(t.id) === state.selectedTableId ? "selected" : ""}>
+                ${t.status === "occupied" ? "🔴" : t.status === "reserved" ? "🟣" : "🟢"} ${esc(t.table_code)} (${esc(t.floor_name || "")}) ${t.active_order ? `— Running ${formatCurrency(t.active_order.grand_total)}` : ""}
+              </option>
+            `).join("")}
+          </select>
+        </div>
+
+        <div id="runningOrderBox" style="display:none;background:rgba(99,102,241,0.1);border:1px solid rgba(99,102,241,0.35);border-radius:10px;padding:10px;margin-bottom:10px;"></div>
+
+        <div style="font-weight:700;font-size:13px;margin-bottom:6px;">🛒 New Items to Add / KOT</div>
+        <div id="posCartList" style="max-height:210px;overflow-y:auto;margin-bottom:10px;"></div>
+
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:8px;">
+          <input id="posCustName" class="form-input" placeholder="Guest Name (optional)">
+          <input id="posCustPhone" class="form-input" placeholder="Phone (optional)">
+        </div>
+        <input id="posNotes" class="form-input" style="margin-top:8px;" placeholder="Kitchen instructions (e.g. Less spicy)">
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+          <button type="button" class="btn btn-warning" id="posFireKotBtn" style="flex:1;">🔥 Send KOT to Kitchen</button>
+          <button type="button" class="btn btn-success" id="posSettleBtn" style="flex:1;">💳 Settle Bill &amp; Free Table</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  function renderMenuGrid() {
+    const grid = document.getElementById("posDishGrid");
+    const q = state.search.trim().toLowerCase();
+    const list = allItems.filter((it) => {
+      if (state.activeCat !== "all" && String(it.category_id) !== String(state.activeCat)) return false;
+      if (q && !`${it.name} ${it.sku || ""} ${it.category_name || ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    grid.innerHTML = list.map((it) => `
+      <div class="pos-dish-card" data-id="${it.id}">
+        ${it.image_url ? `<img class="pos-dish-thumb" src="${esc(it.image_url)}" alt="${esc(it.name)}" loading="lazy">` : ""}
+        <div style="font-size:11px;color:var(--text3);">${it.food_type === "veg" ? "🟢" : it.food_type === "egg" ? "🟡" : "🔺"} ${esc(it.category_name || "")}</div>
+        <div style="font-weight:700;font-size:13px;">${esc(it.name)}</div>
+        <div style="font-weight:800;color:var(--warning);font-size:14px;margin-top:auto;">₹${Number(it.price).toFixed(0)}</div>
+      </div>
+    `).join("") || `<div style="padding:20px;color:var(--text3);">No dishes found.</div>`;
+
+    grid.querySelectorAll(".pos-dish-card").forEach((c) => {
+      c.addEventListener("click", () => {
+        const dish = allItems.find((x) => x.id == c.dataset.id);
+        if (!dish) return;
+        const found = state.cart.find((x) => x.menu_item_id === dish.id);
+        if (found) found.quantity++;
+        else state.cart.push({ menu_item_id: dish.id, item_name: dish.name, unit_price: Number(dish.price), gst_rate: Number(dish.gst_rate || 5), quantity: 1 });
+        renderCart();
+      });
+    });
+  }
+
+  function renderCart() {
+    const el = document.getElementById("posCartList");
+    if (!state.cart.length) {
+      el.innerHTML = `<div style="font-size:12px;color:var(--text3);padding:8px 0;">Click dishes on left to add to order.</div>`;
+      return;
+    }
+    let total = 0;
+    el.innerHTML = state.cart.map((c, idx) => {
+      const line = c.unit_price * c.quantity;
+      total += line;
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:12.5px;">
+          <div><strong>${esc(c.item_name)}</strong><br><small style="color:var(--text3);">₹${c.unit_price}</small></div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn btn-xs btn-secondary cDec" data-idx="${idx}">-</button>
+            <strong>${c.quantity}</strong>
+            <button type="button" class="btn btn-xs btn-secondary cInc" data-idx="${idx}">+</button>
+            <strong style="min-width:52px;text-align:right;">₹${line.toFixed(0)}</strong>
+          </div>
+        </div>
+      `;
+    }).join("") + `<div style="text-align:right;font-weight:800;margin-top:6px;">New Items Subtotal: ${formatCurrency(total)}</div>`;
+
+    el.querySelectorAll(".cDec").forEach((b) => b.onclick = () => {
+      const i = parseInt(b.dataset.idx, 10);
+      state.cart[i].quantity--;
+      if (state.cart[i].quantity <= 0) state.cart.splice(i, 1);
+      renderCart();
+    });
+    el.querySelectorAll(".cInc").forEach((b) => b.onclick = () => {
+      state.cart[parseInt(b.dataset.idx, 10)].quantity++;
+      renderCart();
+    });
+  }
+
+  async function loadSelectedTableOrder() {
+    const tId = document.getElementById("posTableSelect").value;
+    state.selectedTableId = tId;
+    const box = document.getElementById("runningOrderBox");
+    state.activeOrder = null;
+    state.activeOrderItems = [];
+    if (!tId) { box.style.display = "none"; return; }
+
+    const tbl = tables.find((t) => String(t.id) === String(tId));
+    if (!tbl || !tbl.current_order_id) { box.style.display = "none"; return; }
+
+    const res = await fetch(`${API_BASE}/orders?action=get-details&id=${tbl.current_order_id}`, { headers: authHeaders() });
+    const data = await res.json();
+    if (!data.success || !data.order || data.order.status !== "open") { box.style.display = "none"; return; }
+
+    state.activeOrder = data.order;
+    state.activeOrderItems = data.items || [];
+    box.style.display = "block";
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Running Order ${esc(data.order.order_number)}</strong>
+        <span class="badge ${data.order.review_status === "pending_review" ? "badge-warning" : "badge-success"}">${esc(data.order.review_status)}</span>
+      </div>
+      <div style="font-size:12px;color:var(--text2);margin-top:4px;">
+        ${state.activeOrderItems.map((i) => `${esc(i.item_name)} ×${i.quantity} (₹${Number(i.line_total).toFixed(0)})`).join(" • ")}
+      </div>
+      <div style="font-weight:800;color:var(--warning);margin-top:6px;">Running Bill (incl. Tax): ${formatCurrency(data.order.grand_total)}</div>
+    `;
+  }
+
+  document.getElementById("posDishSearch").addEventListener("input", (e) => { state.search = e.target.value; renderMenuGrid(); });
+  document.getElementById("posCatFilter").addEventListener("change", (e) => { state.activeCat = e.target.value; renderMenuGrid(); });
+  document.getElementById("posTableSelect").addEventListener("change", loadSelectedTableOrder);
+
+  document.getElementById("posFireKotBtn").addEventListener("click", async () => {
+    if (!state.cart.length) return showToast("Add at least one item to send KOT.", "warning");
+    const res = await fetch(`${API_BASE}/orders?action=create-pos-order`, {
+      method: "POST", headers: authHeaders(),
+      body: JSON.stringify({
+        restaurant_id: targetRest,
+        table_id: state.selectedTableId || null,
+        order_id: state.activeOrder?.id || null,
+        customer_name: document.getElementById("posCustName").value.trim(),
+        customer_phone: document.getElementById("posCustPhone").value.trim(),
+        notes: document.getElementById("posNotes").value.trim(),
+        items: state.cart,
+        send_kot: true
+      })
+    });
+    const d = await res.json();
+    if (!d.success) return showToast(d.error || "Failed", "error");
+    showToast(d.message, "success");
+    state.cart = [];
+    renderCart();
+    if (d.kot) {
+      window.ThermalPrinter.printThermalKOT({ kot: d.kot, items: d.kot_items || [], restaurant: d.restaurant });
+    }
+    await renderQuickPosBilling(sub);
+  });
+
+  document.getElementById("posSettleBtn").addEventListener("click", async () => {
+    // If cart has unsent items, create order first, then settle!
+    if (state.cart.length > 0) {
+      const oRes = await fetch(`${API_BASE}/orders?action=create-pos-order`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          restaurant_id: targetRest,
+          table_id: state.selectedTableId || null,
+          order_id: state.activeOrder?.id || null,
+          customer_name: document.getElementById("posCustName").value.trim(),
+          customer_phone: document.getElementById("posCustPhone").value.trim(),
+          notes: document.getElementById("posNotes").value.trim(),
+          items: state.cart,
+          send_kot: true
+        })
+      });
+      const od = await oRes.json();
+      if (!od.success) return showToast(od.error || "Order failed", "error");
+      state.activeOrder = od.order;
+      state.cart = [];
+    }
+
+    if (!state.activeOrder) return showToast("Select an occupied table or add dishes first.", "warning");
+    openSettleBillModal(state.activeOrder, () => renderQuickPosBilling(sub));
+  });
+
+  renderMenuGrid();
+  renderCart();
+  loadSelectedTableOrder();
+}
+
+function openSettleBillModal(order, onSettled) {
+  const ov = document.createElement("div");
+  ov.className = "modal-overlay";
+  const subTotal = Number(order.subtotal || 0);
+  const baseTax = Number(order.tax_amount || 0);
+
+  ov.innerHTML = `
+    <div class="modal-box" style="max-width:520px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3>💳 Settle Bill — ${esc(order.order_number)}</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <div style="padding:10px;border-radius:8px;background:var(--bg-primary);margin-bottom:12px;font-size:13px;">
+        <div>Subtotal: <strong>${formatCurrency(subTotal)}</strong> &nbsp;|&nbsp; Tax: <strong>${formatCurrency(baseTax)}</strong></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-group"><label class="form-label">Discount Type</label>
+          <select id="sbDiscType" class="form-select"><option value="flat">Flat ₹</option><option value="percent">Percent %</option></select>
+        </div>
+        <div class="form-group"><label class="form-label">Discount Value</label><input type="number" step="0.01" id="sbDiscVal" class="form-input" value="0"></div>
+        <div class="form-group"><label class="form-label">Payment Mode</label>
+          <select id="sbMode" class="form-select"><option value="cash">Cash</option><option value="upi">UPI / GPay / PhonePe</option><option value="card">Card</option></select>
+        </div>
+        <div class="form-group"><label class="form-label">UPI / Card Ref</label><input id="sbRef" class="form-input" placeholder="Optional Ref"></div>
+      </div>
+      <div class="form-grid">
+        <div class="form-group"><label class="form-label">Customer Name</label><input id="sbCust" class="form-input" value="${esc(order.customer_name || "")}"></div>
+        <div class="form-group"><label class="form-label">Phone</label><input id="sbPhone" class="form-input" value="${esc(order.customer_phone || "")}"></div>
+      </div>
+      <div id="sbLiveTotal" style="font-size:20px;font-weight:800;color:var(--success);text-align:center;margin:10px 0;">
+        Payable Total: ${formatCurrency(Math.round(Number(order.grand_total || 0)))}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary closeM">Cancel</button>
+        <button type="button" class="btn btn-success" id="sbConfirmBtn">✅ Collect Payment, Print Receipt &amp; Free Table</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(ov);
+  ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+
+  function recompute() {
+    const dt = ov.querySelector("#sbDiscType").value;
+    const dv = Math.max(0, Number(ov.querySelector("#sbDiscVal").value || 0));
+    const disc = dt === "percent" ? (subTotal * Math.min(100, dv)) / 100 : Math.min(subTotal, dv);
+    const taxable = Math.max(0, subTotal - disc);
+    const ratio = subTotal > 0 ? taxable / subTotal : 0;
+    const finalAmt = Math.round(taxable + baseTax * ratio);
+    ov.querySelector("#sbLiveTotal").textContent = `Payable Total: ${formatCurrency(finalAmt)}`;
+    return finalAmt;
+  }
+  ov.querySelector("#sbDiscType").onchange = recompute;
+  ov.querySelector("#sbDiscVal").oninput = recompute;
+
+  ov.querySelector("#sbConfirmBtn").onclick = async () => {
+    const btn = ov.querySelector("#sbConfirmBtn");
+    btn.disabled = true;
+    const payable = recompute();
+    const res = await fetch(`${API_BASE}/pos?action=settle-bill`, {
+      method: "POST", headers: authHeaders(),
+      body: JSON.stringify({
+        order_id: order.id,
+        discount_type: ov.querySelector("#sbDiscType").value,
+        discount_value: ov.querySelector("#sbDiscVal").value,
+        payment_mode: ov.querySelector("#sbMode").value,
+        transaction_ref: ov.querySelector("#sbRef").value.trim(),
+        paid_amount: payable,
+        customer_name: ov.querySelector("#sbCust").value.trim(),
+        customer_phone: ov.querySelector("#sbPhone").value.trim()
+      })
+    });
+    const d = await res.json();
+    if (!d.success) { showToast(d.error || "Failed", "error"); btn.disabled = false; return; }
+    showToast(d.message, "success");
+    ov.remove();
+    window.ThermalPrinter.printThermalReceipt({ bill: d.bill, items: d.items, payments: d.payments, restaurant: d.restaurant });
+    if (onSettled) onSettled();
+  };
+}
+window.openSettleBillModal = openSettleBillModal;
+
+// 2. QR ORDER REVIEW QUEUE (CASHIER / WAITER)
+async function renderQrReviewQueue(sub) {
+  const restId = window.getEffectiveRestaurantId();
+  sub.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+      <div>
+        <h3 style="font-size:16px;font-weight:700;">📲 Incoming QR Table Orders (Review Before KOT)</h3>
+        <p style="font-size:12.5px;color:var(--text3);">Verify quantities &amp; notes, then approve to print Thermal KOT to the kitchen.</p>
+      </div>
+      <button class="btn btn-secondary btn-sm" id="qrRefreshBtn">🔄 Refresh Queue</button>
+    </div>
+    <div id="qrQueueList">Loading queue...</div>
+  `;
+
+  async function load() {
+    const res = await fetch(`${API_BASE}/orders?action=pending-review-list&restaurant_id=${restId}`, { headers: authHeaders() });
+    const data = await res.json();
+    const orders = data.orders || [];
+    const listEl = document.getElementById("qrQueueList");
+    if (!listEl) return;
+
+    if (!orders.length) {
+      listEl.innerHTML = `<div style="padding:36px;text-align:center;color:var(--text3);">✅ No pending QR orders waiting review right now.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = orders.map((o) => `
+      <div class="card" style="background:var(--bg-primary);margin-bottom:12px;border:2px solid rgba(245,158,11,0.5);">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <div>
+            <strong style="font-size:16px;">🪑 Table ${esc(o.table_code || "—")} (${esc(o.floor_name || "")})</strong>
+            <span class="badge badge-warning" style="margin-left:8px;">${esc(o.order_number)}</span>
+            <div style="font-size:12px;color:var(--text3);margin-top:2px;">Guest: ${esc(o.customer_name || "Guest")} ${o.customer_phone ? `• ${esc(o.customer_phone)}` : ""} • ${formatDateTime(o.created_at)}</div>
+          </div>
+          <div style="font-size:17px;font-weight:800;color:var(--warning);">${formatCurrency(o.grand_total)}</div>
+        </div>
+        <div class="table-container" style="margin-bottom:10px;">
+          <table class="data-table">
+            <thead><tr><th>Dish</th><th>Variant</th><th>Price</th><th>Qty (Editable)</th><th>Line Total</th></tr></thead>
+            <tbody>
+              ${(o.pending_items || []).map((it) => `
+                <tr>
+                  <td><strong>${esc(it.item_name)}</strong>${it.notes ? `<div style="font-size:11px;color:var(--text3);">Note: ${esc(it.notes)}</div>` : ""}</td>
+                  <td>${esc(it.variant || "Regular")}</td>
+                  <td>₹${Number(it.unit_price).toFixed(0)}</td>
+                  <td><input type="number" min="0" max="50" value="${it.quantity}" class="form-input qrAdjQty" data-order="${o.id}" data-item="${it.id}" style="width:74px;"></td>
+                  <td>₹${Number(it.line_total).toFixed(0)}</td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="text" class="form-input qrNoteInp" data-order="${o.id}" value="${esc(o.notes || "")}" placeholder="Kitchen note..." style="flex:1;min-width:200px;">
+          <button class="btn btn-success qrApproveBtn" data-id="${o.id}">✅ Approve &amp; Print KOT</button>
+          <button class="btn btn-danger qrRejectBtn" data-id="${o.id}">❌ Reject</button>
+        </div>
+      </div>
+    `).join("");
+
+    listEl.querySelectorAll(".qrApproveBtn").forEach((btn) => btn.addEventListener("click", async () => {
+      const oid = btn.dataset.id;
+      const adjustments = Array.from(listEl.querySelectorAll(`.qrAdjQty[data-order="${oid}"]`)).map((inp) => ({
+        order_item_id: inp.dataset.item, quantity: parseInt(inp.value, 10) || 0
+      }));
+      const notes = listEl.querySelector(`.qrNoteInp[data-order="${oid}"]`)?.value.trim();
+      const r = await fetch(`${API_BASE}/orders?action=review-qr-order`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({ order_id: oid, decision: "approve", adjustments, notes })
+      });
+      const d = await r.json();
+      if (!d.success) return showToast(d.error || "Failed", "error");
+      showToast(d.message, "success");
+      if (d.kot) window.ThermalPrinter.printThermalKOT({ kot: d.kot, items: d.kot_items, restaurant: d.restaurant });
+      load();
+    }));
+
+    listEl.querySelectorAll(".qrRejectBtn").forEach((btn) => btn.addEventListener("click", async () => {
+      const reason = prompt("Reason for rejecting QR order:", "Item unavailable / duplicate");
+      if (reason === null) return;
+      const r = await fetch(`${API_BASE}/orders?action=review-qr-order`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({ order_id: btn.dataset.id, decision: "reject", rejection_reason: reason })
+      });
+      const d = await r.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      load();
+    }));
+  }
+
+  on("qrRefreshBtn", "click", load);
+  load();
+}
+
+// 3. KITCHEN DISPLAY SYSTEM (KOT & KDS)
+async function renderKotKds(sub) {
+  const restId = window.getEffectiveRestaurantId();
+  sub.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+      <div>
+        <h3 style="font-size:16px;font-weight:700;">🔥 Kitchen Order Tickets (KOT &amp; KDS)</h3>
+        <p style="font-size:12.5px;color:var(--text3);">Live kitchen prep queue (15-min SLA indicator) &amp; Thermal KOT Printing</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select id="kotFilterSel" class="form-select" style="width:auto;">
+          <option value="active">Active KOTs</option>
+          <option value="served">Served History</option>
+          <option value="all">All KOTs</option>
+        </select>
+        <button class="btn btn-secondary btn-sm" id="kotConnectPrintBtn">🖨️ Connect Thermal Printer</button>
+        <button class="btn btn-primary btn-sm" id="kotReloadBtn">🔄 Refresh</button>
+      </div>
+    </div>
+    <div id="kotCardsGrid" class="kot-grid">Loading KOTs...</div>
+  `;
+
+  async function load() {
+    const status = document.getElementById("kotFilterSel").value;
+    const res = await fetch(`${API_BASE}/orders?action=kot-list&restaurant_id=${restId}&status=${status}`, { headers: authHeaders() });
+    const data = await res.json();
+    const kots = data.kots || [];
+    const grid = document.getElementById("kotCardsGrid");
+    if (!kots.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:36px;color:var(--text3);">No KOT tickets in this view.</div>`;
+      return;
+    }
+
+    grid.innerHTML = kots.map((k) => {
+      const mins = Math.max(0, Math.round((Date.now() - new Date(k.created_at).getTime()) / 60000));
+      const sla = k.prep_sla_minutes || 15;
+      const slaCls = k.status !== "served" && mins >= sla ? "sla-late" : k.status !== "served" && mins >= sla - 5 ? "sla-warn" : "";
+      return `
+        <div class="kot-card ${slaCls}">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <div>
+              <strong style="font-size:15px;">${esc(k.kot_number)}</strong> <small>(Rd #${k.round_no})</small>
+              <div style="font-size:12px;color:var(--text3);">🪑 ${esc(k.table_code || "Counter")} • ${esc(k.floor_name || "")}</div>
+            </div>
+            <div style="text-align:right;">
+              <span class="badge ${k.status === "ready" ? "badge-success" : k.status === "preparing" ? "badge-warning" : "badge-info"}">${esc(k.status).toUpperCase()}</span>
+              <div style="font-size:11px;color:var(--text3);margin-top:2px;">⏱️ ${mins}m / ${sla}m</div>
+            </div>
+          </div>
+          <div style="border-top:1px dashed var(--border);border-bottom:1px dashed var(--border);padding:8px 0;margin:8px 0;">
+            ${(k.items || []).map((it) => `
+              <div style="display:flex;justify-content:space-between;padding:2px 0;font-size:13px;">
+                <span><strong>${it.quantity}×</strong> ${esc(it.item_name)}</span>
+                ${it.notes ? `<small style="color:var(--warning);">${esc(it.notes)}</small>` : ""}
+              </div>
+            `).join("")}
+          </div>
+          ${k.notes ? `<div style="font-size:12px;color:var(--warning);margin-bottom:8px;">Note: ${esc(k.notes)}</div>` : ""}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${k.status === "pending" ? `<button class="btn btn-xs btn-warning kotActBtn" data-id="${k.id}" data-st="preparing">🔥 Preparing</button>` : ""}
+            ${k.status === "pending" || k.status === "preparing" ? `<button class="btn btn-xs btn-success kotActBtn" data-id="${k.id}" data-st="ready">🔔 Ready</button>` : ""}
+            ${k.status !== "served" && k.status !== "cancelled" ? `<button class="btn btn-xs btn-primary kotActBtn" data-id="${k.id}" data-st="served">🍽️ Served</button>` : ""}
+            <button class="btn btn-xs btn-outline kotPrintBtn" data-id="${k.id}">🖨️ Print KOT</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    grid.querySelectorAll(".kotActBtn").forEach((b) => b.onclick = async () => {
+      await fetch(`${API_BASE}/orders?action=kot-update-status`, {
+        method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id, status: b.dataset.st })
+      });
+      load();
+    });
+    grid.querySelectorAll(".kotPrintBtn").forEach((b) => b.onclick = async () => {
+      const k = kots.find((x) => x.id == b.dataset.id);
+      if (!k) return;
+      await fetch(`${API_BASE}/orders?action=kot-mark-printed`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: k.id }) });
+      window.ThermalPrinter.printThermalKOT({ kot: k, items: k.items, restaurant: { name: k.restaurant_name, kot_printer_width: k.kot_printer_width, prep_sla_minutes: k.prep_sla_minutes } });
+    });
+  }
+
+  document.getElementById("kotFilterSel").onchange = load;
+  document.getElementById("kotReloadBtn").onclick = load;
+  document.getElementById("kotConnectPrintBtn").onclick = () => window.ThermalPrinter.connectSerial();
+  load();
+}
+
+// 4. SETTLED BILLS HISTORY
+async function renderSettledBills(sub) {
+  const restId = window.getEffectiveRestaurantId();
+  sub.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:10px;flex-wrap:wrap;">
+      <h3>🖨️ Settled Bills &amp; Tax Receipts</h3>
+      <input type="search" id="billSearchInp" class="form-input" style="max-width:260px;" placeholder="Search Bill #, Phone, Table...">
+    </div>
+    <div class="table-container">
+      <table class="data-table"><thead><tr><th>Bill #</th><th>Date</th><th>Table</th><th>Guest</th><th>Total</th><th>Paid Mode</th><th>Cashier</th><th>Actions</th></tr></thead><tbody id="billsBody"></tbody></table>
+    </div>
+    <div class="pagination-bar"><div id="billsInfo"></div><div class="pagination-buttons" id="billsPag"></div></div>
+  `;
+
+  const pager = window.createServerPagedTable({
+    pageSize: 10,
+    tbody: "billsBody",
+    paginationContainer: "billsPag",
+    infoContainer: "billsInfo",
+    fetchPage: async (page, limit, signal) => {
+      const q = encodeURIComponent(document.getElementById("billSearchInp")?.value.trim() || "");
+      const res = await fetch(`${API_BASE}/pos?action=bills-list&restaurant_id=${restId}&page=${page}&limit=${limit}&search=${q}`, { headers: authHeaders(), signal });
+      const d = await res.json();
+      return { items: d.bills || [], total: d.pagination?.total ?? (d.bills || []).length };
+    },
+    renderRow: (b) => `
+      <tr>
+        <td><strong>${esc(b.bill_number)}</strong></td>
+        <td>${formatDate(b.bill_date)}</td>
+        <td>${esc(b.table_code)}</td>
+        <td>${esc(b.customer_name)}<br><small style="color:var(--text3);">${esc(b.customer_phone || "")}</small></td>
+        <td><strong>${formatCurrency(b.grand_total)}</strong></td>
+        <td><span class="badge ${b.status === "void" ? "badge-danger" : "badge-success"}">${b.status === "void" ? "VOID" : esc(b.payment_mode).toUpperCase()}</span></td>
+        <td>${esc(b.cashier_name || "—")}</td>
+        <td><button class="btn btn-xs btn-secondary reprintBillBtn" data-id="${b.id}">🖨️ Receipt</button></td>
+      </tr>
+    `,
+    onRender: () => {
+      sub.querySelectorAll(".reprintBillBtn").forEach((btn) => btn.onclick = async () => {
+        const res = await fetch(`${API_BASE}/pos?action=get-bill-receipt&id=${btn.dataset.id}`, { headers: authHeaders() });
+        const d = await res.json();
+        if (d.success) window.ThermalPrinter.printThermalReceipt({ bill: d.bill, items: d.items, payments: d.payments, restaurant: d.restaurant });
+      });
+    }
+  });
+  document.getElementById("billSearchInp").addEventListener("input", () => pager.reload(1));
+  pager.reload(1);
+}

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>QR Digital Menu &amp; Table Ordering — iPOS</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0b0f19; --card: #161f30; --border: rgba(255,255,255,0.1);
+      --text1: #f8fafc; --text2: #cbd5e1; --text3: #94a3b8;
+      --crimson: #b91c1c; --gold: #f59e0b; --success: #10b981; --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Inter', system-ui, sans-serif; background: var(--bg); color: var(--text1); padding-bottom: 92px; }
+    .top-bar {
+      position: sticky; top: 0; z-index: 40; background: rgba(11,15,25,0.94); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border); padding: 12px 16px;
+    }
+    .top-row { max-width: 920px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .rest-title { font-family: 'Outfit', sans-serif; font-weight: 800; font-size: 17px; }
+    .table-pill {
+      padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(245,158,11,0.18); border: 1px solid rgba(245,158,11,0.45); color: var(--gold);
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 14px 16px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    .search-box {
+      flex: 1; min-width: 200px; padding: 10px 14px; border-radius: 12px;
+      border: 1px solid var(--border); background: var(--card); color: var(--text1); font-size: 14px;
+    }
+    .diet-btn {
+      padding: 8px 12px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text2); font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .diet-btn.active { background: var(--crimson); color: #fff; border-color: var(--crimson); }
+    .cats-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 10px; margin-bottom: 12px; }
+    .cat-chip {
+      white-space: nowrap; padding: 7px 13px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text2); font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .cat-chip.active { background: var(--gold); color: #111827; border-color: var(--gold); }
+    .dish-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+    .dish-row {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px; display: flex; gap: 12px; align-items: center;
+    }
+    .dish-thumb {
+      width: 78px; height: 78px; border-radius: 12px; object-fit: cover; flex-shrink: 0;
+      background: rgba(185,28,28,0.2); display: flex; align-items: center; justify-content: center; font-size: 32px;
+    }
+    .dish-info { flex: 1; min-width: 0; }
+    .dish-name { font-weight: 700; font-size: 14.5px; margin: 2px 0; }
+    .dish-meta { font-size: 11.5px; color: var(--text3); }
+    .dish-price { font-family: 'Outfit', sans-serif; font-weight: 800; color: var(--gold); font-size: 15px; margin-top: 4px; }
+    .qty-box { display: flex; align-items: center; gap: 8px; }
+    .add-btn {
+      padding: 7px 14px; border-radius: 9px; border: 1px solid var(--gold);
+      background: rgba(245,158,11,0.16); color: var(--gold); font-weight: 800; cursor: pointer; font-size: 13px;
+    }
+    .step-btn {
+      width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text1); font-weight: 800; cursor: pointer;
+    }
+    .cart-bar {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+      background: linear-gradient(135deg, #991b1b, #b91c1c); padding: 12px 16px;
+      box-shadow: 0 -8px 24px rgba(0,0,0,0.45);
+    }
+    .cart-bar-inner { max-width: 920px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .cart-btn {
+      padding: 10px 20px; border-radius: 10px; border: none; background: #f59e0b; color: #111827;
+      font-weight: 800; font-size: 14px; cursor: pointer;
+    }
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 90;
+      display: none; align-items: flex-end; justify-content: center;
+    }
+    .sheet {
+      width: 100%; max-width: 620px; max-height: 90vh; overflow-y: auto; background: var(--card);
+      border-top-left-radius: 20px; border-top-right-radius: 20px; padding: 20px; border: 1px solid var(--border);
+    }
+    .inp {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text1); font-size: 13.5px; margin-bottom: 10px;
+    }
+    .tracker-card {
+      background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.35);
+      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+    }
+    .status-badge {
+      display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(245,158,11,0.2); color: var(--gold);
+    }
+  </style>
+</head>
+<body>
+  <header class="top-bar">
+    <div class="top-row">
+      <div>
+        <div class="rest-title" id="qrRestName">Sree Akshaya Inn</div>
+        <div style="font-size:11.5px;color:var(--text3);" id="qrRestSub">Digital Menu • Every Order Takes 15mins</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="table-pill" id="qrTableBadge">📖 Browse Mode</span>
+        <a href="/" style="color:var(--text2);font-size:12px;text-decoration:none;">Home</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="liveTrackerBox" style="display:none;"></div>
+
+    <div class="controls">
+      <input type="search" id="qrSearch" class="search-box" placeholder="🔍 Search dishes (Biryani, Starter, Naan...)">
+      <button type="button" class="diet-btn active" data-diet="all">All</button>
+      <button type="button" class="diet-btn" data-diet="veg">🟢 Veg</button>
+      <button type="button" class="diet-btn" data-diet="non_veg">🔺 Non-Veg</button>
+      <button type="button" class="diet-btn" data-diet="egg">🟡 Egg</button>
+    </div>
+
+    <div id="qrCats" class="cats-strip"></div>
+    <div id="qrDishList" class="dish-list">Loading menu...</div>
+  </main>
+
+  <div class="cart-bar" id="cartBar" style="display:none;">
+    <div class="cart-bar-inner">
+      <div>
+        <div style="font-weight:800;font-size:15px;" id="cartBarSummary">0 Items • ₹0</div>
+        <div style="font-size:11.5px;opacity:0.9;">Reviewed by Cashier/Waiter before Kitchen KOT</div>
+      </div>
+      <button type="button" class="cart-btn" id="openCartBtn">Review &amp; Order →</button>
+    </div>
+  </div>
+
+  <!-- CART CHECKOUT MODAL -->
+  <div class="modal-bg" id="cartModal">
+    <div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 style="font-family:'Outfit',sans-serif;font-size:19px;">🛒 Your Table Order</h3>
+        <button type="button" id="closeCartModal" style="background:none;border:none;color:var(--text1);font-size:24px;cursor:pointer;">&times;</button>
+      </div>
+      <div id="cartItemsList" style="margin-bottom:14px;"></div>
+      <div id="cartTotalsBox" style="padding:10px 12px;border-radius:10px;background:var(--bg);margin-bottom:12px;font-size:13.5px;"></div>
+      <input type="text" id="custNameInp" class="inp" placeholder="Your Name (optional)">
+      <input type="tel" id="custPhoneInp" class="inp" placeholder="Mobile Number (optional, for bill SMS/lookup)">
+      <input type="text" id="custNotesInp" class="inp" placeholder="Cooking notes (e.g. Less spicy, extra raita)">
+      <div id="cartErrorBox" style="color:#f87171;font-size:13px;margin-bottom:10px;display:none;"></div>
+      <button type="button" id="placeOrderBtn" class="cart-btn" style="width:100%;padding:13px;font-size:15px;">✅ Place Table Order</button>
+    </div>
+  </div>
+
+  <script src="/qr-menu.js?v=20261226_v1"></script>
+</body>
+</html>
