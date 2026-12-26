@@ -33,9 +33,3 @@ enabled = true
 # - GMAIL_APP_PASSWORD
 # - ALLOWED_ORIGINS
 
-
-# ...
-[vars]
-DATABASE_URL = "postgresql://neondb_owner:npg_2YlC4uhqiBnk@ep-broad-butterfly-bluvkah2-pooler.c-17.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
-DATABASE_URL_UNPOOLED = "postgresql://neondb_owner:npg_2YlC4uhqiBnk@ep-broad-butterfly-bluvkah2.c-17.us-east-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
-# ...
