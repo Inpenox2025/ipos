@@ -460,6 +460,22 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
       if (!b.description || toSafeNum(b.amount, 0) <= 0) {
         return res.status(400).json({ error: "Description and positive amount required" });
       }
+      const id = toSafeInt(b.id || req.query.id);
+      if (id) {
+        const cur = await sql`SELECT restaurant_id FROM expenses WHERE id = ${id} LIMIT 1`;
+        if (!cur.length) return res.status(404).json({ error: "Expense not found" });
+        if (!(await canAccessRestaurant(sql, user, cur[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+        await sql`
+          UPDATE expenses
+          SET category = ${b.category || "Kitchen Supplies"},
+              description = ${String(b.description).trim()},
+              amount = ${toSafeNum(b.amount, 0)},
+              payment_mode = ${b.payment_mode || "cash"},
+              expense_date = ${toSafeDateStr(b.expense_date, new Date().toISOString().slice(0, 10))}
+          WHERE id = ${id}
+        `;
+        return res.status(200).json({ success: true, message: "Expense updated" });
+      }
       await sql`
         INSERT INTO expenses (restaurant_id, category, description, amount, payment_mode, expense_date, created_by, created_by_name)
         VALUES (

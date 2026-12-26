@@ -197,32 +197,96 @@ async function renderStaffListUI(sub) {
     <div class="table-container"><table class="data-table"><thead><tr><th>Code</th><th>Name</th><th>Role</th><th>Phone</th><th>Portal Login</th><th>Actions</th></tr></thead><tbody id="stfBody"></tbody></table></div>
   `;
 
+  let staffCache = [];
+  function openStaffModal(st = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${st ? `✏️ Edit Staff: ${esc(st.full_name)}` : "🧑‍🍳 Add Staff Member"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="stfForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Full Name *</label><input id="sfName" class="form-input" required value="${esc(st?.full_name || "")}"></div>
+          <div class="form-group"><label class="form-label">Role *</label>
+            <select id="sfRole" class="form-select">
+              ${["waiter", "cashier", "kitchen", "storeadmin", "inventory", "accountant"].map((r) => `<option value="${r}" ${String(st?.role_title || "waiter").toLowerCase() === r ? "selected" : ""}>${r}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Phone</label><input id="sfPhone" class="form-input" value="${esc(st?.phone || "")}"></div>
+          <div class="form-group"><label class="form-label">Email</label><input type="email" id="sfEmail" class="form-input" value="${esc(st?.email || "")}"></div>
+          <div class="form-group"><label class="form-label">Shift</label>
+            <select id="sfShift" class="form-select">
+              ${["Full Day", "Morning", "Evening"].map((sh) => `<option value="${sh}" ${st?.shift === sh ? "selected" : ""}>${sh}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Monthly Salary (₹)</label><input type="number" step="100" id="sfSal" class="form-input" value="${Number(st?.salary ?? 0)}"></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Staff</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#stfForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/employees?action=staff-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: st?.id || null,
+          restaurant_id: st?.restaurant_id || targetRest,
+          full_name: ov.querySelector("#sfName").value.trim(),
+          role_title: ov.querySelector("#sfRole").value,
+          phone: ov.querySelector("#sfPhone").value.trim() || null,
+          email: ov.querySelector("#sfEmail").value.trim() || null,
+          shift: ov.querySelector("#sfShift").value,
+          salary: ov.querySelector("#sfSal").value || 0
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
   async function load() {
     const res = await fetch(`${API_BASE}/employees?action=staff-list&restaurant_id=${effRest}`, { headers: authHeaders() });
-    const rows = (await res.json()).staff || [];
-    document.getElementById("stfBody").innerHTML = rows.map((s) => `
+    staffCache = (await res.json()).staff || [];
+    document.getElementById("stfBody").innerHTML = staffCache.map((s) => `
       <tr>
         <td><code>${esc(s.staff_code || s.id)}</code></td>
-        <td><strong>${esc(s.full_name)}</strong></td>
+        <td><strong>${esc(s.full_name)}</strong>${s.shift ? `<br><small style="color:var(--text3);">${esc(s.shift)}</small>` : ""}</td>
         <td><span class="badge badge-info">${esc(s.role_title)}</span></td>
         <td>${esc(s.phone || "—")}</td>
         <td>${s.username ? `<span class="badge badge-success">${esc(s.username)} (${esc(s.login_role)})</span>` : `<button class="btn btn-xs btn-primary enableLogBtn" data-id="${s.id}" data-role="${esc(s.role_title)}">Enable Login</button>`}</td>
-        <td><button class="btn btn-xs btn-danger delStfBtn" data-id="${s.id}">Remove</button></td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editStfBtn" data-id="${s.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-danger delStfBtn" data-id="${s.id}">Remove</button>
+          </div>
+        </td>
       </tr>
     `).join("") || `<tr><td colspan="6" style="text-align:center;">No staff members yet.</td></tr>`;
 
-    sub.querySelectorAll(".enableLogBtn").forEach((b) => b.onclick = async () => {
-      const username = prompt("Login username:");
-      if (!username) return;
-      const password = prompt("Temporary password (min 6 chars):", "Staff@123");
-      if (!password || password.length < 6) return;
-      const r = await fetch(`${API_BASE}/employees?action=staff-enable-access`, {
-        method: "POST", headers: authHeaders(),
-        body: JSON.stringify({ staff_id: b.dataset.id, username, password, role: b.dataset.role })
-      });
-      const d = await r.json();
-      showToast(d.message || d.error, d.success ? "success" : "error");
-      load();
+    sub.querySelectorAll(".editStfBtn").forEach((b) => b.onclick = () => openStaffModal(staffCache.find((x) => x.id == b.dataset.id)));
+    sub.querySelectorAll(".enableLogBtn").forEach((b) => b.onclick = () => {
+      const ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.innerHTML = `<div class="modal-box" style="max-width:420px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><h3>🔐 Enable Staff Portal Login</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+        <form id="enLogForm" style="margin-top:10px;">
+          <div class="form-group"><label class="form-label">Login Username *</label><input id="elUser" class="form-input" required placeholder="e.g. raju.waiter"></div>
+          <div class="form-group"><label class="form-label">Password * (min 6 chars)</label><input type="password" id="elPass" class="form-input" required minlength="6" value="Staff@123"></div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">Enable Access</button></div>
+        </form></div>`;
+      document.body.appendChild(ov);
+      ov.querySelectorAll(".closeM").forEach((x) => x.onclick = () => ov.remove());
+      ov.querySelector("#enLogForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const r = await fetch(`${API_BASE}/employees?action=staff-enable-access`, {
+          method: "POST", headers: authHeaders(),
+          body: JSON.stringify({ staff_id: b.dataset.id, username: ov.querySelector("#elUser").value.trim(), password: ov.querySelector("#elPass").value, role: b.dataset.role })
+        });
+        const d = await r.json();
+        showToast(d.message || d.error, d.success ? "success" : "error");
+        ov.remove(); load();
+      };
     });
 
     sub.querySelectorAll(".delStfBtn").forEach((b) => b.onclick = async () => {
@@ -232,16 +296,7 @@ async function renderStaffListUI(sub) {
     });
   }
 
-  document.getElementById("addStaffBtn").onclick = async () => {
-    const full_name = prompt("Staff Full Name:");
-    if (!full_name) return;
-    const role_title = prompt("Role (waiter / cashier / kitchen / storeadmin / inventory):", "waiter") || "waiter";
-    const phone = prompt("Phone Number:", "");
-    await fetch(`${API_BASE}/employees?action=staff-save`, {
-      method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest, full_name, role_title, phone })
-    });
-    load();
-  };
+  document.getElementById("addStaffBtn").onclick = () => openStaffModal(null);
   load();
 }
 
@@ -504,10 +559,57 @@ async function renderExpensesCashUI(sub) {
     <div class="table-container"><table class="data-table"><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Mode</th><th>Amount</th><th>Actions</th></tr></thead><tbody id="expBody"></tbody></table></div>
   `;
 
+  let expensesCache = [];
+  function openExpenseModal(ex = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    const dt = ex?.expense_date ? String(ex.expense_date).slice(0, 10) : today();
+    const cats = ["Kitchen Supplies", "Vegetables & Meat", "Gas & Utilities", "Staff Welfare", "Maintenance", "Marketing", "Other"];
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${ex ? `✏️ Edit Expense #${ex.id}` : "💸 Record Expense"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="expForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Category</label>
+            <select id="exCat" class="form-select">${cats.map((c) => `<option value="${esc(c)}" ${ex?.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+          </div>
+          <div class="form-group"><label class="form-label">Amount (₹) *</label><input type="number" step="0.01" min="0.01" id="exAmt" class="form-input" required value="${ex?.amount ?? ""}"></div>
+          <div class="form-group"><label class="form-label">Payment Mode</label>
+            <select id="exMode" class="form-select">
+              ${["cash", "upi", "bank"].map((m) => `<option value="${m}" ${ex?.payment_mode === m ? "selected" : ""}>${m.toUpperCase()}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Date</label><input type="date" id="exDate" class="form-input" value="${esc(dt)}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Description *</label><input id="exDesc" class="form-input" required value="${esc(ex?.description || "")}" placeholder="e.g. Fresh Milk, Gas Cylinder, Spices"></div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Expense</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#expForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/employees?action=expense-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: ex?.id || null,
+          restaurant_id: ex?.restaurant_id || targetRest,
+          category: ov.querySelector("#exCat").value,
+          amount: ov.querySelector("#exAmt").value,
+          payment_mode: ov.querySelector("#exMode").value,
+          expense_date: ov.querySelector("#exDate").value,
+          description: ov.querySelector("#exDesc").value.trim()
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
   async function load() {
     const res = await fetch(`${API_BASE}/employees?action=expenses-list&restaurant_id=${effRest}`, { headers: authHeaders() });
     const d = await res.json();
     const cs = d.cash_summary || {};
+    expensesCache = d.expenses || [];
     const netCash = Number(cs.today_cash_sales || 0) - Number(cs.today_expenses || 0);
 
     document.getElementById("cashGrid").innerHTML = `
@@ -517,32 +619,29 @@ async function renderExpensesCashUI(sub) {
       <div class="stat-card"><div class="stat-icon">🏦</div><div><div class="stat-value" style="color:var(--success);">${formatCurrency(netCash)}</div><div class="stat-label">Est. Net Cash in Drawer</div></div></div>
     `;
 
-    document.getElementById("expBody").innerHTML = (d.expenses || []).map((e) => `
+    document.getElementById("expBody").innerHTML = expensesCache.map((e) => `
       <tr>
         <td>${formatDate(e.expense_date)}</td>
         <td><span class="badge badge-info">${esc(e.category)}</span></td>
         <td>${esc(e.description)}</td>
         <td>${esc(e.payment_mode).toUpperCase()}</td>
         <td style="color:var(--danger);font-weight:700;">${formatCurrency(e.amount)}</td>
-        <td><button class="btn btn-xs btn-danger delExpBtn" data-id="${e.id}">Delete</button></td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editExpBtn" data-id="${e.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-danger delExpBtn" data-id="${e.id}">Delete</button>
+          </div>
+        </td>
       </tr>
     `).join("") || `<tr><td colspan="6" style="text-align:center;">No expenses recorded.</td></tr>`;
 
+    sub.querySelectorAll(".editExpBtn").forEach((b) => b.onclick = () => openExpenseModal(expensesCache.find((x) => x.id == b.dataset.id)));
     sub.querySelectorAll(".delExpBtn").forEach((b) => b.onclick = async () => {
       await fetch(`${API_BASE}/employees?action=expense-delete`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
       load();
     });
   }
 
-  document.getElementById("addExpBtn").onclick = async () => {
-    const description = prompt("Expense description (e.g. Fresh Milk, Gas Cylinder):");
-    if (!description) return;
-    const amount = prompt("Amount (₹):");
-    if (!amount || Number(amount) <= 0) return;
-    await fetch(`${API_BASE}/employees?action=expense-save`, {
-      method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest, description, amount })
-    });
-    load();
-  };
+  document.getElementById("addExpBtn").onclick = () => openExpenseModal(null);
   load();
 }

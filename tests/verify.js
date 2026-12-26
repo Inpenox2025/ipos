@@ -775,6 +775,23 @@ async function run() {
           { name: "referral_bonus_stamps", dataTypeID: 23 }
         ];
         rows = [["1", "1", String(params[0] || "Club"), String(params[2] || 5), String(params[3] || "flat_discount"), String(params[4] || "₹250 OFF Total Bill"), String(params[5] || 250), String(params[8] || 2), String(params[9] || 1)]];
+      } else if (/SELECT restaurant_id FROM table_bookings WHERE id =/i.test(q)) {
+        fields = [{ name: "restaurant_id", dataTypeID: 23 }]; rows = [["1"]];
+      } else if (/SELECT restaurant_id FROM purchases WHERE id =/i.test(q)) {
+        fields = [{ name: "restaurant_id", dataTypeID: 23 }]; rows = [["1"]];
+      } else if (/SELECT restaurant_id FROM expenses WHERE id =/i.test(q)) {
+        fields = [{ name: "restaurant_id", dataTypeID: 23 }]; rows = [["1"]];
+      } else if (/SELECT \* FROM bills WHERE id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "customer_name", dataTypeID: 25 }, { name: "customer_phone", dataTypeID: 25 },
+          { name: "customer_gstin", dataTypeID: 25 }, { name: "table_code", dataTypeID: 25 },
+          { name: "payment_mode", dataTypeID: 25 }
+        ];
+        rows = [["3", "1", "Guest", "9999999999", null, "AC-01", "cash"]];
+      } else if (/UPDATE (floors|dining_tables|table_bookings|bills)[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "customer_name", dataTypeID: 25 }];
+        rows = [["1", "Updated"]];
       } else if (/FROM loyalty_cards lc[\s\S]*JOIN customers c/i.test(q)) {
         fields = [
           { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
@@ -911,6 +928,45 @@ async function run() {
     assert.strictEqual(cfgSaveData.program.reward_type, "flat_discount");
     assert.strictEqual(cfgSaveData.program.reward_item_name, "₹250 OFF Bill");
     console.log("   OK (Zero-missing dish WebP fallback & Admin custom loyalty reward types verified)");
+
+    console.log("15. Verifying Universal Edit Routes & Module Action Buttons Across All Tables...");
+    const tblRouteHandler = require("../api/tables");
+    const editChecks = [
+      [tblRouteHandler, "/api/tables?action=floor-save", { id: 1, restaurant_id: 1, name: "Rooftop AC", sort_order: 4 }],
+      [tblRouteHandler, "/api/tables?action=table-save", { id: 5, restaurant_id: 1, floor_id: 1, table_code: "AC-01", table_name: "Corner Booth", capacity: 6, shape: "rectangle" }],
+      [tblRouteHandler, "/api/tables?action=booking-save", { id: 12, restaurant_id: 1, customer_name: "Vikram", customer_phone: "9876543210", party_size: 6, status: "confirmed" }],
+      [invRouteHandler, "/api/inventory?action=purchase-save", { id: 9, restaurant_id: 1, bill_no: "INV-99", total_amount: 4200, paid_amount: 4200 }],
+      [empHandler, "/api/employees?action=expense-save", { id: 4, restaurant_id: 1, category: "Kitchen Supplies", description: "Cooking Gas", amount: 1850, payment_mode: "upi" }],
+      [posHandler, "/api/pos?action=bill-update", { id: 3, customer_name: "Vikram", customer_phone: "9876543210", table_code: "AC-01", payment_mode: "upi" }]
+    ];
+    for (const [h, urlPath, payload] of editChecks) {
+      const r = await handleCloudflareRequest(h, {
+        request: new Request(`https://ipos.pages.dev${urlPath}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify(payload)
+        }),
+        env: {}
+      });
+      assert.strictEqual(r.status, 200, `${urlPath} edit must return 200`);
+    }
+    const floorsMod = fs.readFileSync(path.join(ROOT, "admin", "modules", "floors.js"), "utf8");
+    const invMod = fs.readFileSync(path.join(ROOT, "admin", "modules", "inventory.js"), "utf8");
+    const staffMod = fs.readFileSync(path.join(ROOT, "admin", "modules", "staff.js"), "utf8");
+    const superMod = fs.readFileSync(path.join(ROOT, "admin", "modules", "super-panel.js"), "utf8");
+    const posMod = fs.readFileSync(path.join(ROOT, "admin", "modules", "pos.js"), "utf8");
+    for (const [modName, src, clsList] of [
+      ["floors.js", floorsMod, ["editFloorBtn", "editTblBtn", "bkEditBtn"]],
+      ["inventory.js", invMod, ["editDishBtn", "editCatBtn", "editStkBtn", "editSupBtn", "editPurBtn"]],
+      ["staff.js", staffMod, ["editStfBtn", "editCustBtn", "editExpBtn"]],
+      ["super-panel.js", superMod, ["editRestBtn", "editUserBtn", "goEditRestBtn"]],
+      ["pos.js", posMod, ["editBillBtn"]]
+    ]) {
+      for (const cls of clsList) {
+        assert(src.includes(cls), `${modName} must include ${cls} edit action`);
+      }
+    }
+    console.log("   OK (All Edit routes and UI edit buttons verified across Floors, Tables, Bookings, Dishes, Categories, Stock, Suppliers, Purchases, Staff, Guests, Expenses, Restaurants, Users & Bills)");
     } finally {
       for (const [k, v] of Object.entries(prevSamsungEnv)) {
         if (v === undefined) delete process.env[k];

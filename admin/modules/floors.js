@@ -163,16 +163,93 @@ async function renderManageFloorsTables(sub) {
     document.getElementById("mtContent").innerHTML = `
       <div class="table-container" style="margin-bottom:18px;">
         <table class="data-table"><thead><tr><th>Floor Name</th><th>Description</th><th>Sort</th><th>Actions</th></tr></thead>
-          <tbody>${floors.map((f) => `<tr><td><strong>${esc(f.name)}</strong></td><td>${esc(f.description || "—")}</td><td>${f.sort_order}</td><td><button class="btn btn-xs btn-danger delFloorBtn" data-id="${f.id}">Delete</button></td></tr>`).join("")}</tbody>
+          <tbody>${floors.map((f) => `<tr><td><strong>${esc(f.name)}</strong></td><td>${esc(f.description || "—")}</td><td>${f.sort_order ?? 0}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-xs btn-secondary editFloorBtn" data-id="${f.id}">✏️ Edit</button><button class="btn btn-xs btn-danger delFloorBtn" data-id="${f.id}">Delete</button></div></td></tr>`).join("")}</tbody>
         </table>
       </div>
       <div class="table-container">
         <table class="data-table"><thead><tr><th>Table Code</th><th>Name</th><th>Floor</th><th>Seats</th><th>Shape</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>${tables.map((t) => `<tr><td><strong>${esc(t.table_code)}</strong></td><td>${esc(t.table_name)}</td><td>${esc(t.floor_name)}</td><td>${t.capacity}</td><td>${esc(t.shape)}</td><td>${esc(t.status)}</td><td><button class="btn btn-xs btn-danger delTblBtn" data-id="${t.id}">Delete</button></td></tr>`).join("")}</tbody>
+          <tbody>${tables.map((t) => `<tr><td><strong>${esc(t.table_code)}</strong></td><td>${esc(t.table_name)}</td><td>${esc(t.floor_name)}</td><td>${t.capacity}</td><td>${esc(t.shape)}</td><td>${esc(t.status)}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;"><button class="btn btn-xs btn-secondary editTblBtn" data-id="${t.id}">✏️ Edit</button><button class="btn btn-xs btn-danger delTblBtn" data-id="${t.id}">Delete</button></div></td></tr>`).join("")}</tbody>
         </table>
       </div>
     `;
 
+    function openFloorModal(fl = null) {
+      const ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.innerHTML = `<div class="modal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${fl ? `✏️ Edit Floor: ${esc(fl.name)}` : "🏢 Add Floor"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+        <form id="flForm" style="margin-top:10px;">
+          <div class="form-group"><label class="form-label">Floor Name *</label><input id="flName" class="form-input" required value="${esc(fl?.name || "")}" placeholder="e.g. Rooftop Lounge"></div>
+          <div class="form-group"><label class="form-label">Description</label><input id="flDesc" class="form-input" value="${esc(fl?.description || "")}"></div>
+          <div class="form-group"><label class="form-label">Sort Order</label><input type="number" id="flSort" class="form-input" value="${fl?.sort_order ?? 1}"></div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">${fl ? "💾 Update Floor" : "Save Floor"}</button></div>
+        </form></div>`;
+      document.body.appendChild(ov);
+      ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+      ov.querySelector("#flForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await fetch(`${API_BASE}/tables?action=floor-save`, {
+          method: "POST", headers: authHeaders(),
+          body: JSON.stringify({
+            id: fl?.id || null,
+            restaurant_id: fl?.restaurant_id || targetRest,
+            name: ov.querySelector("#flName").value.trim(),
+            description: ov.querySelector("#flDesc").value.trim(),
+            sort_order: ov.querySelector("#flSort").value
+          })
+        });
+        const d = await res.json();
+        showToast(d.message || d.error, d.success ? "success" : "error");
+        ov.remove(); load();
+      };
+    }
+
+    function openTableModal(tb = null) {
+      if (!floors.length) return showToast("Create a floor first.", "warning");
+      const ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.innerHTML = `<div class="modal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${tb ? `✏️ Edit Table ${esc(tb.table_code)}` : "🪑 Add Dining Table"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+        <form id="tbForm" style="margin-top:10px;">
+          <div class="form-grid">
+            <div class="form-group"><label class="form-label">Floor *</label><select id="tbFloor" class="form-select">${floors.map((f) => `<option value="${f.id}" ${Number(tb?.floor_id) === Number(f.id) ? "selected" : ""}>${esc(f.name)}</option>`).join("")}</select></div>
+            <div class="form-group"><label class="form-label">Table Code *</label><input id="tbCode" class="form-input" required value="${esc(tb?.table_code || "")}" placeholder="e.g. AC-07"></div>
+            <div class="form-group"><label class="form-label">Table Name</label><input id="tbName" class="form-input" value="${esc(tb?.table_name || "")}" placeholder="e.g. Table 7"></div>
+            <div class="form-group"><label class="form-label">Seats</label><input type="number" id="tbCap" class="form-input" value="${tb?.capacity ?? 4}" min="1" max="40"></div>
+            <div class="form-group"><label class="form-label">Table Shape</label>
+              <select id="tbShape" class="form-select">
+                <option value="square" ${tb?.shape === "square" ? "selected" : ""}>Square</option>
+                <option value="rectangle" ${tb?.shape === "rectangle" ? "selected" : ""}>Rectangle</option>
+                <option value="round" ${tb?.shape === "round" ? "selected" : ""}>Round</option>
+              </select>
+            </div>
+          </div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">${tb ? "💾 Update Table" : "Save &amp; Generate QR"}</button></div>
+        </form></div>`;
+      document.body.appendChild(ov);
+      ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+      ov.querySelector("#tbForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await fetch(`${API_BASE}/tables?action=table-save`, {
+          method: "POST", headers: authHeaders(),
+          body: JSON.stringify({
+            id: tb?.id || null,
+            restaurant_id: tb?.restaurant_id || targetRest,
+            floor_id: ov.querySelector("#tbFloor").value,
+            table_code: ov.querySelector("#tbCode").value.trim(),
+            table_name: ov.querySelector("#tbName").value.trim(),
+            capacity: ov.querySelector("#tbCap").value,
+            shape: ov.querySelector("#tbShape").value
+          })
+        });
+        const d = await res.json();
+        showToast(d.message || d.error, d.success ? "success" : "error");
+        ov.remove(); load();
+      };
+    }
+
+    sub.querySelectorAll(".editFloorBtn").forEach((b) => b.onclick = () => openFloorModal(floors.find((x) => x.id == b.dataset.id)));
+    sub.querySelectorAll(".editTblBtn").forEach((b) => b.onclick = () => openTableModal(tables.find((x) => x.id == b.dataset.id)));
     sub.querySelectorAll(".delFloorBtn").forEach((b) => b.onclick = async () => {
       if (!(await confirmDialog("Delete Floor?", "This hides the floor and its tables."))) return;
       await fetch(`${API_BASE}/tables?action=floor-delete`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
@@ -185,51 +262,8 @@ async function renderManageFloorsTables(sub) {
       load();
     });
 
-    document.getElementById("addFloorBtn").onclick = () => {
-      const ov = document.createElement("div");
-      ov.className = "modal-overlay";
-      ov.innerHTML = `<div class="modal-box"><h3>🏢 Add Floor</h3><form id="flForm" style="margin-top:10px;">
-        <div class="form-group"><label class="form-label">Floor Name *</label><input id="flName" class="form-input" required placeholder="e.g. Rooftop Lounge"></div>
-        <div class="form-group"><label class="form-label">Description</label><input id="flDesc" class="form-input"></div>
-        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">Save Floor</button></div>
-      </form></div>`;
-      document.body.appendChild(ov);
-      ov.querySelector(".closeM").onclick = () => ov.remove();
-      ov.querySelector("#flForm").onsubmit = async (e) => {
-        e.preventDefault();
-        await fetch(`${API_BASE}/tables?action=floor-save`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest, name: ov.querySelector("#flName").value.trim(), description: ov.querySelector("#flDesc").value.trim() }) });
-        ov.remove(); load();
-      };
-    };
-
-    document.getElementById("addTableBtn").onclick = () => {
-      if (!floors.length) return showToast("Create a floor first.", "warning");
-      const ov = document.createElement("div");
-      ov.className = "modal-overlay";
-      ov.innerHTML = `<div class="modal-box"><h3>🪑 Add Dining Table</h3><form id="tbForm" style="margin-top:10px;">
-        <div class="form-grid">
-          <div class="form-group"><label class="form-label">Floor *</label><select id="tbFloor" class="form-select">${floors.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join("")}</select></div>
-          <div class="form-group"><label class="form-label">Table Code *</label><input id="tbCode" class="form-input" required placeholder="e.g. AC-07"></div>
-          <div class="form-group"><label class="form-label">Table Name</label><input id="tbName" class="form-input" placeholder="e.g. Table 7"></div>
-          <div class="form-group"><label class="form-label">Seats</label><input type="number" id="tbCap" class="form-input" value="4" min="1"></div>
-        </div>
-        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">Save &amp; Generate QR</button></div>
-      </form></div>`;
-      document.body.appendChild(ov);
-      ov.querySelector(".closeM").onclick = () => ov.remove();
-      ov.querySelector("#tbForm").onsubmit = async (e) => {
-        e.preventDefault();
-        await fetch(`${API_BASE}/tables?action=table-save`, {
-          method: "POST", headers: authHeaders(),
-          body: JSON.stringify({
-            restaurant_id: targetRest, floor_id: ov.querySelector("#tbFloor").value,
-            table_code: ov.querySelector("#tbCode").value.trim(), table_name: ov.querySelector("#tbName").value.trim(),
-            capacity: ov.querySelector("#tbCap").value
-          })
-        });
-        ov.remove(); load();
-      };
-    };
+    document.getElementById("addFloorBtn").onclick = () => openFloorModal(null);
+    document.getElementById("addTableBtn").onclick = () => openTableModal(null);
   }
   load();
 }
@@ -486,22 +520,104 @@ async function renderBookingsUI(sub) {
   sub.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
       <h3>📅 Table Bookings &amp; Reservations</h3>
-      <button class="btn btn-secondary btn-sm" id="bkReloadBtn">🔄 Refresh</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" id="bkReloadBtn">🔄 Refresh</button>
+        <button class="btn btn-primary btn-sm" id="addBookingBtn">+ Add Booking</button>
+      </div>
     </div>
     <div class="table-container">
       <table class="data-table"><thead><tr><th>Code</th><th>Guest</th><th>Date &amp; Time</th><th>Guests</th><th>Floor / Table</th><th>Status</th><th>Actions</th></tr></thead><tbody id="bkBody"></tbody></table>
     </div>
   `;
 
-  async function load() {
-    const [bRes, tRes] = await Promise.all([
-      fetch(`${API_BASE}/tables?action=bookings-list&restaurant_id=${restId}`, { headers: authHeaders() }),
-      fetch(`${API_BASE}/tables?action=tables-list&restaurant_id=${restId}`, { headers: authHeaders() })
-    ]);
-    const bookings = (await bRes.json()).bookings || [];
-    const tables = (await tRes.json()).tables || [];
+  let cachedBookings = [];
+  let cachedTables = [];
+  let cachedFloors = [];
 
-    document.getElementById("bkBody").innerHTML = bookings.map((b) => `
+  function openBookingModal(bk = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    const isoDate = bk?.booking_date ? String(bk.booking_date).slice(0, 10) : today();
+    ov.innerHTML = `
+      <div class="modal-box" style="max-width:580px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h3>${bk ? `✏️ Edit Booking ${esc(bk.booking_code)}` : "📅 Create Table Reservation"}</h3>
+          <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+        </div>
+        <form id="bkEditForm">
+          <div class="form-grid">
+            <div class="form-group"><label class="form-label">Guest Name *</label><input id="bkEdName" class="form-input" required value="${esc(bk?.customer_name || "")}"></div>
+            <div class="form-group"><label class="form-label">Mobile Number *</label><input id="bkEdPhone" class="form-input" required value="${esc(bk?.customer_phone || "")}"></div>
+            <div class="form-group"><label class="form-label">Date *</label><input type="date" id="bkEdDate" class="form-input" required value="${esc(isoDate)}"></div>
+            <div class="form-group"><label class="form-label">Time Slot *</label><input id="bkEdTime" class="form-input" required value="${esc(bk?.booking_time || "07:30 PM")}" placeholder="07:30 PM"></div>
+            <div class="form-group"><label class="form-label">Party Size *</label><input type="number" min="1" max="40" id="bkEdSize" class="form-input" value="${bk?.party_size ?? 4}"></div>
+            <div class="form-group"><label class="form-label">Status</label>
+              <select id="bkEdStatus" class="form-select">
+                ${["confirmed", "seated", "completed", "cancelled", "no_show"].map((s) => `<option value="${s}" ${bk?.status === s ? "selected" : ""}>${s.toUpperCase()}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group"><label class="form-label">Floor</label>
+              <select id="bkEdFloor" class="form-select">
+                <option value="">Any Floor</option>
+                ${cachedFloors.map((f) => `<option value="${f.id}" ${Number(bk?.floor_id) === Number(f.id) ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group"><label class="form-label">Assigned Table</label>
+              <select id="bkEdTable" class="form-select">
+                <option value="">Unassigned</option>
+                ${cachedTables.map((t) => `<option value="${t.id}" ${Number(bk?.table_id) === Number(t.id) ? "selected" : ""}>${esc(t.table_code)} (${t.capacity}p)</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group"><label class="form-label">Occasion</label><input id="bkEdOcc" class="form-input" value="${esc(bk?.occasion || "")}" placeholder="Birthday / Family Dinner"></div>
+            <div class="form-group"><label class="form-label">Email</label><input type="email" id="bkEdEmail" class="form-input" value="${esc(bk?.customer_email || "")}"></div>
+          </div>
+          <div class="form-group"><label class="form-label">Special Requests / Notes</label><input id="bkEdNotes" class="form-input" value="${esc(bk?.special_requests || "")}"></div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary closeM">Cancel</button>
+            <button type="submit" class="btn btn-primary">💾 Save Booking</button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#bkEditForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/tables?action=booking-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: bk?.id || null,
+          restaurant_id: bk?.restaurant_id || (restId === "all" ? 1 : restId),
+          customer_name: ov.querySelector("#bkEdName").value.trim(),
+          customer_phone: ov.querySelector("#bkEdPhone").value.trim(),
+          booking_date: ov.querySelector("#bkEdDate").value,
+          booking_time: ov.querySelector("#bkEdTime").value.trim(),
+          party_size: ov.querySelector("#bkEdSize").value,
+          status: ov.querySelector("#bkEdStatus").value,
+          floor_id: ov.querySelector("#bkEdFloor").value || null,
+          table_id: ov.querySelector("#bkEdTable").value || null,
+          occasion: ov.querySelector("#bkEdOcc").value.trim() || null,
+          customer_email: ov.querySelector("#bkEdEmail").value.trim() || null,
+          special_requests: ov.querySelector("#bkEdNotes").value.trim() || null
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
+  async function load() {
+    const [bRes, tRes, fRes] = await Promise.all([
+      fetch(`${API_BASE}/tables?action=bookings-list&restaurant_id=${restId}`, { headers: authHeaders() }),
+      fetch(`${API_BASE}/tables?action=tables-list&restaurant_id=${restId}`, { headers: authHeaders() }),
+      fetch(`${API_BASE}/tables?action=floors-list&restaurant_id=${restId}`, { headers: authHeaders() })
+    ]);
+    cachedBookings = (await bRes.json()).bookings || [];
+    cachedTables = (await tRes.json()).tables || [];
+    cachedFloors = (await fRes.json()).floors || [];
+
+    document.getElementById("bkBody").innerHTML = cachedBookings.map((b) => `
       <tr>
         <td><strong>${esc(b.booking_code)}</strong></td>
         <td><strong>${esc(b.customer_name)}</strong><br><small style="color:var(--text3);">${esc(b.customer_phone)}</small></td>
@@ -510,17 +626,21 @@ async function renderBookingsUI(sub) {
         <td>${esc(b.floor_name || "Any")} ${b.table_code ? `• <strong>${esc(b.table_code)}</strong>` : ""}</td>
         <td><span class="badge ${b.status === "seated" ? "badge-danger" : b.status === "confirmed" ? "badge-purple" : "badge-success"}">${esc(b.status).toUpperCase()}</span></td>
         <td>
-          ${b.status === "confirmed" ? `
-            <select class="form-select bkTblSel" data-id="${b.id}" style="width:120px;display:inline-block;padding:4px 6px;font-size:11.5px;">
-              ${tables.filter((t) => t.status === "available").map((t) => `<option value="${t.id}">${esc(t.table_code)} (${t.capacity}p)</option>`).join("")}
-            </select>
-            <button class="btn btn-xs btn-success bkSeatBtn" data-id="${b.id}">Seat Guest</button>
-            <button class="btn btn-xs btn-danger bkCancelBtn" data-id="${b.id}">Cancel</button>
-          ` : "—"}
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-xs btn-secondary bkEditBtn" data-id="${b.id}">✏️ Edit</button>
+            ${b.status === "confirmed" ? `
+              <select class="form-select bkTblSel" data-id="${b.id}" style="width:110px;padding:4px 6px;font-size:11.5px;">
+                ${cachedTables.filter((t) => t.status === "available").map((t) => `<option value="${t.id}">${esc(t.table_code)} (${t.capacity}p)</option>`).join("")}
+              </select>
+              <button class="btn btn-xs btn-success bkSeatBtn" data-id="${b.id}">Seat</button>
+              <button class="btn btn-xs btn-danger bkCancelBtn" data-id="${b.id}">Cancel</button>
+            ` : ""}
+          </div>
         </td>
       </tr>
     `).join("") || `<tr><td colspan="7" style="text-align:center;">No reservations found.</td></tr>`;
 
+    sub.querySelectorAll(".bkEditBtn").forEach((btn) => btn.onclick = () => openBookingModal(cachedBookings.find((x) => x.id == btn.dataset.id)));
     sub.querySelectorAll(".bkSeatBtn").forEach((btn) => btn.onclick = async () => {
       const sel = sub.querySelector(`.bkTblSel[data-id="${btn.dataset.id}"]`);
       const res = await fetch(`${API_BASE}/tables?action=booking-update-status`, {
@@ -538,6 +658,7 @@ async function renderBookingsUI(sub) {
     });
   }
 
+  document.getElementById("addBookingBtn").onclick = () => openBookingModal(null);
   document.getElementById("bkReloadBtn").onclick = load;
   load();
 }

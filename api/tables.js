@@ -420,6 +420,63 @@ module.exports = withRequestMonitor("tables", async function handler(req, res) {
       return res.status(200).json({ success: true, message: `Booking marked ${status}` });
     }
 
+    if (action === "booking-save") {
+      const b = req.body || {};
+      const id = toSafeInt(b.id);
+      const rId = isSuper ? (toSafeInt(b.restaurant_id) || targetRest) : toSafeInt(user.restaurant_id);
+      if (!(await canAccessRestaurant(sql, user, rId))) return res.status(403).json({ error: "Access denied" });
+      if (!b.customer_name || !b.customer_phone) {
+        return res.status(400).json({ error: "Guest name and phone are required" });
+      }
+      const status = ["confirmed", "seated", "completed", "cancelled", "no_show"].includes(String(b.status || "").toLowerCase())
+        ? String(b.status).toLowerCase()
+        : "confirmed";
+      const floorId = toSafeInt(b.floor_id);
+      const tableId = toSafeInt(b.table_id);
+      const bkDate = toSafeDateStr(b.booking_date, new Date().toISOString().slice(0, 10));
+      const bkTime = String(b.booking_time || "07:30 PM").trim().slice(0, 25);
+      const party = Math.max(1, Math.min(40, toSafeInt(b.party_size, 4)));
+
+      if (id) {
+        const cur = await sql`SELECT restaurant_id FROM table_bookings WHERE id = ${id} LIMIT 1`;
+        if (!cur.length) return res.status(404).json({ error: "Booking not found" });
+        if (!(await canAccessRestaurant(sql, user, cur[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+        const rows = await sql`
+          UPDATE table_bookings
+          SET floor_id = ${floorId},
+              table_id = ${tableId},
+              customer_name = ${String(b.customer_name).trim()},
+              customer_phone = ${String(b.customer_phone).trim()},
+              customer_email = ${b.customer_email || null},
+              booking_date = ${bkDate},
+              booking_time = ${bkTime},
+              party_size = ${party},
+              occasion = ${b.occasion || null},
+              special_requests = ${b.special_requests || null},
+              status = ${status},
+              modified_by = ${user.id},
+              modified_at = NOW()
+          WHERE id = ${id}
+          RETURNING *
+        `;
+        return res.status(200).json({ success: true, booking: rows[0], message: "Booking updated" });
+      }
+
+      const bkCode = `BK-${generateRandomToken(3).toUpperCase()}`;
+      const rows = await sql`
+        INSERT INTO table_bookings (
+          restaurant_id, floor_id, table_id, booking_code, customer_name, customer_phone,
+          customer_email, booking_date, booking_time, party_size, occasion, special_requests, status,
+          modified_by, modified_at
+        ) VALUES (
+          ${rId}, ${floorId}, ${tableId}, ${bkCode}, ${String(b.customer_name).trim()}, ${String(b.customer_phone).trim()},
+          ${b.customer_email || null}, ${bkDate}, ${bkTime}, ${party}, ${b.occasion || null}, ${b.special_requests || null}, ${status},
+          ${user.id}, NOW()
+        ) RETURNING *
+      `;
+      return res.status(200).json({ success: true, booking: rows[0], message: `Booking ${bkCode} created` });
+    }
+
     return res.status(400).json({ error: `Unknown tables action: ${action}` });
   } catch (err) {
     console.error("Tables API error:", err);

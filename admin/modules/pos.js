@@ -606,6 +606,48 @@ async function renderSettledBills(sub) {
     <div class="pagination-bar"><div id="billsInfo"></div><div class="pagination-buttons" id="billsPag"></div></div>
   `;
 
+  let billsCache = [];
+  function openEditBillModal(b) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>✏️ Edit Bill ${esc(b.bill_number)}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="billEdForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Guest Name *</label><input id="blName" class="form-input" required value="${esc(b.customer_name || "")}"></div>
+          <div class="form-group"><label class="form-label">Guest Mobile</label><input id="blPhone" class="form-input" value="${esc(b.customer_phone || "")}"></div>
+          <div class="form-group"><label class="form-label">Customer GSTIN</label><input id="blGstin" class="form-input" value="${esc(b.customer_gstin || "")}"></div>
+          <div class="form-group"><label class="form-label">Table Code</label><input id="blTable" class="form-input" value="${esc(b.table_code || "")}"></div>
+          <div class="form-group"><label class="form-label">Payment Mode</label>
+            <select id="blMode" class="form-select">
+              ${["cash", "upi", "card", "split"].map((m) => `<option value="${m}" ${String(b.payment_mode || "").toLowerCase() === m ? "selected" : ""}>${m.toUpperCase()}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Update Bill</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((x) => x.onclick = () => ov.remove());
+    ov.querySelector("#billEdForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/pos?action=bill-update`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: b.id,
+          customer_name: ov.querySelector("#blName").value.trim(),
+          customer_phone: ov.querySelector("#blPhone").value.trim() || null,
+          customer_gstin: ov.querySelector("#blGstin").value.trim() || null,
+          table_code: ov.querySelector("#blTable").value.trim() || "TAKEAWAY",
+          payment_mode: ov.querySelector("#blMode").value
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); pager.reload();
+    };
+  }
+
+  const canVoid = ["superadmin", "storeadmin"].includes(String(window.currentUser?.role || "").toLowerCase());
   const pager = window.createServerPagedTable({
     pageSize: 10,
     tbody: "billsBody",
@@ -626,14 +668,32 @@ async function renderSettledBills(sub) {
         <td><strong>${formatCurrency(b.grand_total)}</strong></td>
         <td><span class="badge ${b.status === "void" ? "badge-danger" : "badge-success"}">${b.status === "void" ? "VOID" : esc(b.payment_mode).toUpperCase()}</span></td>
         <td>${esc(b.cashier_name || "—")}</td>
-        <td><button class="btn btn-xs btn-secondary reprintBillBtn" data-id="${b.id}">🖨️ Receipt</button></td>
+        <td>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editBillBtn" data-id="${b.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-outline reprintBillBtn" data-id="${b.id}">🖨️ Receipt</button>
+            ${canVoid && b.status !== "void" ? `<button class="btn btn-xs btn-danger voidBillBtn" data-id="${b.id}">Void</button>` : ""}
+          </div>
+        </td>
       </tr>
     `,
-    onRender: () => {
+    onRender: (items) => {
+      billsCache = items;
+      sub.querySelectorAll(".editBillBtn").forEach((btn) => btn.onclick = () => {
+        const bill = billsCache.find((x) => x.id == btn.dataset.id);
+        if (bill) openEditBillModal(bill);
+      });
       sub.querySelectorAll(".reprintBillBtn").forEach((btn) => btn.onclick = async () => {
         const res = await fetch(`${API_BASE}/pos?action=get-bill-receipt&id=${btn.dataset.id}`, { headers: authHeaders() });
         const d = await res.json();
         if (d.success) window.ThermalPrinter.printThermalReceipt({ bill: d.bill, items: d.items, payments: d.payments, restaurant: d.restaurant });
+      });
+      sub.querySelectorAll(".voidBillBtn").forEach((btn) => btn.onclick = async () => {
+        if (!(await confirmDialog("Void Paid Bill?", "Mark this bill as VOID?"))) return;
+        const r = await fetch(`${API_BASE}/pos?action=void-bill`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: btn.dataset.id }) });
+        const d = await r.json();
+        showToast(d.message || d.error, d.success ? "success" : "error");
+        pager.reload();
       });
     }
   });

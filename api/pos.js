@@ -749,6 +749,28 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
       });
     }
 
+    if (action === "bill-update") {
+      const b = req.body || {};
+      const billId = toSafeInt(b.id);
+      if (!billId) return res.status(400).json({ error: "Bill ID required" });
+      const bRows = await sql`SELECT * FROM bills WHERE id = ${billId} LIMIT 1`;
+      if (!bRows.length) return res.status(404).json({ error: "Bill not found" });
+      if (!(await canAccessRestaurant(sql, user, bRows[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+      const allowedModes = ["cash", "upi", "card", "split"];
+      const mode = allowedModes.includes(String(b.payment_mode || "").toLowerCase()) ? String(b.payment_mode).toLowerCase() : bRows[0].payment_mode;
+      const updated = await sql`
+        UPDATE bills
+        SET customer_name = ${b.customer_name ? String(b.customer_name).trim() : bRows[0].customer_name},
+            customer_phone = ${b.customer_phone !== undefined ? (b.customer_phone ? String(b.customer_phone).trim() : null) : bRows[0].customer_phone},
+            customer_gstin = ${b.customer_gstin !== undefined ? (b.customer_gstin ? String(b.customer_gstin).trim() : null) : bRows[0].customer_gstin},
+            table_code = ${b.table_code ? String(b.table_code).trim() : bRows[0].table_code},
+            payment_mode = ${mode}
+        WHERE id = ${billId}
+        RETURNING *
+      `;
+      return res.status(200).json({ success: true, bill: updated[0], message: "Bill details updated" });
+    }
+
     if (action === "void-bill") {
       if (!isSuper && String(user.role).toLowerCase() !== "storeadmin") {
         return res.status(403).json({ error: "Only Superadmin or Store Admin can void a paid bill." });

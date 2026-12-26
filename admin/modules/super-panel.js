@@ -80,7 +80,7 @@ async function renderSuperDashboard(container) {
       <h3 style="font-size:15px;font-weight:700;margin-bottom:10px;">🏪 Restaurant-wise Performance Breakdown</h3>
       <div class="table-container">
         <table class="data-table">
-          <thead><tr><th>Restaurant</th><th>City</th><th>Revenue</th><th>Bills</th><th>Expenses</th><th>Tables Occupied</th><th>Net Contribution</th><th>Status</th></tr></thead>
+          <thead><tr><th>Restaurant</th><th>City</th><th>Revenue</th><th>Bills</th><th>Expenses</th><th>Tables Occupied</th><th>Net Contribution</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody id="saRestBreakdownBody"></tbody>
         </table>
       </div>
@@ -136,9 +136,11 @@ async function renderSuperDashboard(container) {
           <td>${r.occupied_tables} / ${r.total_tables}</td>
           <td style="font-weight:700;color:${net >= 0 ? "var(--success)" : "var(--danger)"};">${formatCurrency(net)}</td>
           <td><span class="badge ${r.is_active ? "badge-success" : "badge-danger"}">${r.is_active ? "Active" : "Paused"}</span></td>
+          <td><button type="button" class="btn btn-xs btn-secondary goEditRestBtn">✏️ Manage</button></td>
         </tr>
       `;
-    }).join("") || `<tr><td colspan="8" style="text-align:center;">No restaurants yet.</td></tr>`;
+    }).join("") || `<tr><td colspan="9" style="text-align:center;">No restaurants yet.</td></tr>`;
+    tb.querySelectorAll(".goEditRestBtn").forEach((b) => b.onclick = () => window.switchTab("sa_restaurants"));
   }
 
   container.querySelectorAll("[data-tm]").forEach((b) => b.addEventListener("click", () => {
@@ -438,20 +440,82 @@ async function renderUsersUI(sub) {
         <td>${esc(u.email || "—")}<br><small style="color:var(--text3);">${esc(u.phone || "")}</small></td>
         <td><span class="badge ${u.is_active ? "badge-success" : "badge-danger"}">${u.is_active ? "Active" : "Disabled"}</span></td>
         <td>
-          <button class="btn btn-xs btn-secondary resetPwBtn" data-id="${u.id}">🔑 Reset PW</button>
-          ${u.role !== "superadmin" ? `<button class="btn btn-xs btn-outline toggleUBtn" data-id="${u.id}" data-act="${!u.is_active}">${u.is_active ? "Disable" : "Enable"}</button>` : ""}
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editUserBtn" data-id="${u.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-outline resetPwBtn" data-id="${u.id}">🔑 Reset PW</button>
+            ${u.role !== "superadmin" ? `<button class="btn btn-xs btn-outline toggleUBtn" data-id="${u.id}" data-act="${!u.is_active}">${u.is_active ? "Disable" : "Enable"}</button>` : ""}
+          </div>
         </td>
       </tr>
     `).join("");
 
-    sub.querySelectorAll(".resetPwBtn").forEach((b) => b.addEventListener("click", async () => {
-      const pw = prompt("Enter new password (min 6 chars):");
-      if (!pw || pw.length < 6) return;
-      const res = await fetch(`${API_BASE}/super?action=user-reset-password`, {
-        method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id, new_password: pw })
-      });
-      const d = await res.json();
-      showToast(d.message || d.error, d.success ? "success" : "error");
+    sub.querySelectorAll(".editUserBtn").forEach((b) => b.addEventListener("click", () => {
+      const u = users.find((x) => x.id == b.dataset.id);
+      if (!u) return;
+      const ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.innerHTML = `<div class="modal-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><h3>✏️ Edit User: ${esc(u.username)}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+        <form id="edUserForm" style="margin-top:12px;">
+          <div class="form-grid">
+            <div class="form-group"><label class="form-label">Full Name *</label><input id="euName" class="form-input" required value="${esc(u.full_name || "")}"></div>
+            <div class="form-group"><label class="form-label">Role *</label>
+              <select id="euRole" class="form-select">
+                ${["superadmin", "storeadmin", "cashier", "waiter", "kitchen", "inventory", "accountant"].map((rl) => `<option value="${rl}" ${String(u.role) === rl ? "selected" : ""}>${rl}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group"><label class="form-label">Restaurant</label>
+              <select id="euRest" class="form-select">
+                <option value="">All Restaurants (Superadmin)</option>
+                ${rests.map((r) => `<option value="${r.id}" ${Number(u.restaurant_id) === Number(r.id) ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group"><label class="form-label">Phone</label><input id="euPhone" class="form-input" value="${esc(u.phone || "")}"></div>
+            <div class="form-group" style="grid-column:1/-1;"><label class="form-label">Email</label><input type="email" id="euEmail" class="form-input" value="${esc(u.email || "")}"></div>
+          </div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Update User</button></div>
+        </form></div>`;
+      document.body.appendChild(ov);
+      ov.querySelectorAll(".closeM").forEach((x) => x.onclick = () => ov.remove());
+      ov.querySelector("#edUserForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await fetch(`${API_BASE}/super?action=user-update`, {
+          method: "POST", headers: authHeaders(),
+          body: JSON.stringify({
+            id: u.id,
+            full_name: ov.querySelector("#euName").value.trim(),
+            role: ov.querySelector("#euRole").value,
+            restaurant_id: ov.querySelector("#euRest").value || null,
+            phone: ov.querySelector("#euPhone").value.trim() || null,
+            email: ov.querySelector("#euEmail").value.trim() || null
+          })
+        });
+        const d = await res.json();
+        showToast(d.message || d.error, d.success ? "success" : "error");
+        ov.remove(); load();
+      };
+    }));
+
+    sub.querySelectorAll(".resetPwBtn").forEach((b) => b.addEventListener("click", () => {
+      const ov = document.createElement("div");
+      ov.className = "modal-overlay";
+      ov.innerHTML = `<div class="modal-box" style="max-width:400px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><h3>🔑 Reset Password</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+        <form id="rpForm" style="margin-top:10px;">
+          <div class="form-group"><label class="form-label">New Password * (min 6 chars)</label><input type="password" id="rpPass" class="form-input" required minlength="6"></div>
+          <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">Reset Password</button></div>
+        </form></div>`;
+      document.body.appendChild(ov);
+      ov.querySelectorAll(".closeM").forEach((x) => x.onclick = () => ov.remove());
+      ov.querySelector("#rpForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const res = await fetch(`${API_BASE}/super?action=user-reset-password`, {
+          method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id, new_password: ov.querySelector("#rpPass").value })
+        });
+        const d = await res.json();
+        showToast(d.message || d.error, d.success ? "success" : "error");
+        ov.remove();
+      };
     }));
 
     sub.querySelectorAll(".toggleUBtn").forEach((b) => b.addEventListener("click", async () => {

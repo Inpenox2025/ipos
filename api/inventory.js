@@ -482,6 +482,16 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
       return res.status(200).json({ success: true, current_qty: nextQty });
     }
 
+    if (action === "stock-delete") {
+      const id = toSafeInt(req.body?.id || req.query?.id);
+      if (!id) return res.status(400).json({ error: "Stock ID required" });
+      const rows = await sql`SELECT restaurant_id FROM raw_materials WHERE id = ${id} LIMIT 1`;
+      if (!rows.length) return res.status(404).json({ error: "Not found" });
+      if (!(await canAccessRestaurant(sql, user, rows[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+      await sql`UPDATE raw_materials SET is_active = false, modified_by = ${user.id}, modified_at = NOW() WHERE id = ${id}`;
+      return res.status(200).json({ success: true, message: "Raw material deleted" });
+    }
+
     // 4. SUPPLIERS & PURCHASES
     if (action === "suppliers-list") {
       const rows = restId
@@ -511,6 +521,16 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
       return res.status(200).json({ success: true, message: "Supplier created" });
     }
 
+    if (action === "supplier-delete") {
+      const id = toSafeInt(req.body?.id || req.query?.id);
+      if (!id) return res.status(400).json({ error: "Supplier ID required" });
+      const rows = await sql`SELECT restaurant_id FROM suppliers WHERE id = ${id} LIMIT 1`;
+      if (!rows.length) return res.status(404).json({ error: "Not found" });
+      if (!(await canAccessRestaurant(sql, user, rows[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+      await sql`UPDATE suppliers SET is_active = false WHERE id = ${id}`;
+      return res.status(200).json({ success: true, message: "Supplier removed" });
+    }
+
     if (action === "purchases-list") {
       const rows = restId
         ? await sql`SELECT p.*, s.name AS supplier_name FROM purchases p LEFT JOIN suppliers s ON p.supplier_id = s.id WHERE p.restaurant_id = ${restId} ORDER BY p.id DESC LIMIT 100`
@@ -518,15 +538,42 @@ module.exports = withRequestMonitor("inventory", async function handler(req, res
       return res.status(200).json({ success: true, purchases: rows });
     }
 
-    if (action === "purchase-create") {
+    if (action === "purchase-create" || action === "purchase-save") {
       const b = req.body || {};
       const targetRest = isSuper ? (toSafeInt(b.restaurant_id) || restId || 1) : toSafeInt(user.restaurant_id);
       if (!(await canAccessRestaurant(sql, user, targetRest))) return res.status(403).json({ error: "Access denied" });
+      const id = toSafeInt(b.id);
+      if (id) {
+        const cur = await sql`SELECT restaurant_id FROM purchases WHERE id = ${id} LIMIT 1`;
+        if (!cur.length) return res.status(404).json({ error: "Purchase bill not found" });
+        if (!(await canAccessRestaurant(sql, user, cur[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+        await sql`
+          UPDATE purchases
+          SET supplier_id = ${toSafeInt(b.supplier_id)},
+              bill_no = ${b.bill_no || null},
+              purchase_date = ${b.purchase_date || new Date().toISOString().slice(0, 10)},
+              total_amount = ${toSafeNum(b.total_amount, 0)},
+              paid_amount = ${toSafeNum(b.paid_amount, 0)},
+              notes = ${b.notes || null}
+          WHERE id = ${id}
+        `;
+        return res.status(200).json({ success: true, message: "Purchase bill updated" });
+      }
       await sql`
         INSERT INTO purchases (restaurant_id, supplier_id, bill_no, purchase_date, total_amount, paid_amount, notes, created_by)
         VALUES (${targetRest}, ${toSafeInt(b.supplier_id)}, ${b.bill_no || null}, ${b.purchase_date || new Date().toISOString().slice(0, 10)}, ${toSafeNum(b.total_amount, 0)}, ${toSafeNum(b.paid_amount, 0)}, ${b.notes || null}, ${user.id})
       `;
       return res.status(200).json({ success: true, message: "Purchase bill recorded" });
+    }
+
+    if (action === "purchase-delete") {
+      const id = toSafeInt(req.body?.id || req.query?.id);
+      if (!id) return res.status(400).json({ error: "Purchase ID required" });
+      const cur = await sql`SELECT restaurant_id FROM purchases WHERE id = ${id} LIMIT 1`;
+      if (!cur.length) return res.status(404).json({ error: "Not found" });
+      if (!(await canAccessRestaurant(sql, user, cur[0].restaurant_id))) return res.status(403).json({ error: "Access denied" });
+      await sql`DELETE FROM purchases WHERE id = ${id}`;
+      return res.status(200).json({ success: true, message: "Purchase bill deleted" });
     }
 
     return res.status(400).json({ error: `Unknown inventory action: ${action}` });

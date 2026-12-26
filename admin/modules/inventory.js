@@ -301,34 +301,78 @@ async function renderCategoriesUI(sub) {
       <h3>🏷️ Menu Categories</h3>
       <button class="btn btn-primary" id="addCatBtn">+ Add Category</button>
     </div>
-    <div class="table-container"><table class="data-table"><thead><tr><th>Icon</th><th>Name</th><th>Dishes</th><th>Sort</th><th>Actions</th></tr></thead><tbody id="catBody"></tbody></table></div>
+    <div class="table-container"><table class="data-table"><thead><tr><th>Icon</th><th>Name</th><th>Diet</th><th>Dishes</th><th>Sort</th><th>Actions</th></tr></thead><tbody id="catBody"></tbody></table></div>
   `;
+  let catsCache = [];
+  function openCatModal(c = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${c ? `✏️ Edit Category: ${esc(c.name)}` : "🏷️ Add Category"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="catForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Category Name *</label><input id="ctName" class="form-input" required value="${esc(c?.name || "")}" placeholder="e.g. Milkshakes & Desserts"></div>
+          <div class="form-group"><label class="form-label">Icon (Emoji)</label><input id="ctIcon" class="form-input" value="${esc(c?.icon || "🍲")}"></div>
+          <div class="form-group"><label class="form-label">Diet Type</label>
+            <select id="ctDiet" class="form-select">
+              <option value="mixed" ${c?.food_type === "mixed" ? "selected" : ""}>Mixed</option>
+              <option value="veg" ${c?.food_type === "veg" ? "selected" : ""}>Veg Only</option>
+              <option value="non_veg" ${c?.food_type === "non_veg" ? "selected" : ""}>Non-Veg</option>
+              <option value="egg" ${c?.food_type === "egg" ? "selected" : ""}>Egg</option>
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Sort Order</label><input type="number" id="ctSort" class="form-input" value="${c?.sort_order ?? 10}"></div>
+        </div>
+        <div class="form-group"><label class="form-label">Description</label><input id="ctDesc" class="form-input" value="${esc(c?.description || "")}"></div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Category</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#catForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/inventory?action=category-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: c?.id || null,
+          restaurant_id: c?.restaurant_id || targetRest,
+          name: ov.querySelector("#ctName").value.trim(),
+          icon: ov.querySelector("#ctIcon").value.trim() || "🍲",
+          food_type: ov.querySelector("#ctDiet").value,
+          sort_order: ov.querySelector("#ctSort").value,
+          description: ov.querySelector("#ctDesc").value.trim() || null
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
   async function load() {
     const res = await fetch(`${API_BASE}/inventory?action=categories-list&restaurant_id=${effRest}`, { headers: authHeaders() });
-    const cats = (await res.json()).categories || [];
-    document.getElementById("catBody").innerHTML = cats.map((c) => `
+    catsCache = (await res.json()).categories || [];
+    document.getElementById("catBody").innerHTML = catsCache.map((c) => `
       <tr>
         <td style="font-size:20px;">${esc(c.icon)}</td>
-        <td><strong>${esc(c.name)}</strong></td>
+        <td><strong>${esc(c.name)}</strong>${c.description ? `<br><small style="color:var(--text3);">${esc(c.description)}</small>` : ""}</td>
+        <td><span class="badge badge-info">${esc(c.food_type || "mixed")}</span></td>
         <td>${c.items_count || 0}</td>
-        <td>${c.sort_order}</td>
-        <td><button class="btn btn-xs btn-danger delCatBtn" data-id="${c.id}">Delete</button></td>
+        <td>${c.sort_order ?? 0}</td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editCatBtn" data-id="${c.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-danger delCatBtn" data-id="${c.id}">Delete</button>
+          </div>
+        </td>
       </tr>
-    `).join("");
+    `).join("") || `<tr><td colspan="6" style="text-align:center;">No categories found.</td></tr>`;
+    sub.querySelectorAll(".editCatBtn").forEach((b) => b.onclick = () => openCatModal(catsCache.find((x) => x.id == b.dataset.id)));
     sub.querySelectorAll(".delCatBtn").forEach((b) => b.onclick = async () => {
       if (!(await confirmDialog("Remove Category?", "Delete this category?"))) return;
       await fetch(`${API_BASE}/inventory?action=category-delete`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
       load();
     });
   }
-  document.getElementById("addCatBtn").onclick = async () => {
-    const name = prompt("Enter new category name (e.g. Milkshakes & Ice Creams):");
-    if (!name) return;
-    await fetch(`${API_BASE}/inventory?action=category-save`, {
-      method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest, name, icon: "🍨" })
-    });
-    load();
-  };
+  document.getElementById("addCatBtn").onclick = () => openCatModal(null);
   load();
 }
 
@@ -341,12 +385,49 @@ async function renderRawStockUI(sub) {
       <h3>🥬 Kitchen Raw Materials &amp; Stock Alerts</h3>
       <button class="btn btn-primary" id="addStockBtn">+ Add Raw Material</button>
     </div>
-    <div class="table-container"><table class="data-table"><thead><tr><th>Material</th><th>Current Qty</th><th>Min Alert</th><th>Unit Cost</th><th>Quick Adjust</th></tr></thead><tbody id="stkBody"></tbody></table></div>
+    <div class="table-container"><table class="data-table"><thead><tr><th>Material</th><th>Current Qty</th><th>Min Alert</th><th>Unit Cost</th><th>Actions</th></tr></thead><tbody id="stkBody"></tbody></table></div>
   `;
+  let stockCache = [];
+  function openStockModal(s = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${s ? `✏️ Edit Material: ${esc(s.name)}` : "🥬 Add Raw Material"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="stkForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Ingredient Name *</label><input id="skName" class="form-input" required value="${esc(s?.name || "")}" placeholder="e.g. Basmati Rice, Chicken, Paneer"></div>
+          <div class="form-group"><label class="form-label">Unit</label><input id="skUnit" class="form-input" value="${esc(s?.unit || "kg")}" placeholder="kg / ltr / pcs"></div>
+          <div class="form-group"><label class="form-label">Current Qty</label><input type="number" step="0.1" id="skQty" class="form-input" value="${Number(s?.current_qty ?? 25)}"></div>
+          <div class="form-group"><label class="form-label">Min Alert Qty</label><input type="number" step="0.1" id="skMin" class="form-input" value="${Number(s?.min_alert_qty ?? 5)}"></div>
+          <div class="form-group"><label class="form-label">Unit Cost (₹)</label><input type="number" step="0.01" id="skCost" class="form-input" value="${Number(s?.unit_cost ?? 0)}"></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Material</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#stkForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/inventory?action=stock-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: s?.id || null,
+          restaurant_id: s?.restaurant_id || targetRest,
+          name: ov.querySelector("#skName").value.trim(),
+          unit: ov.querySelector("#skUnit").value.trim() || "kg",
+          current_qty: ov.querySelector("#skQty").value,
+          min_alert_qty: ov.querySelector("#skMin").value,
+          unit_cost: ov.querySelector("#skCost").value
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
   async function load() {
     const res = await fetch(`${API_BASE}/inventory?action=stock-list&restaurant_id=${effRest}`, { headers: authHeaders() });
-    const items = (await res.json()).items || [];
-    document.getElementById("stkBody").innerHTML = items.map((s) => {
+    stockCache = (await res.json()).items || [];
+    document.getElementById("stkBody").innerHTML = stockCache.map((s) => {
       const low = Number(s.current_qty) <= Number(s.min_alert_qty);
       return `
         <tr>
@@ -355,27 +436,28 @@ async function renderRawStockUI(sub) {
           <td>${Number(s.min_alert_qty)} ${esc(s.unit)}</td>
           <td>${formatCurrency(s.unit_cost)}</td>
           <td>
-            <button class="btn btn-xs btn-secondary adjBtn" data-id="${s.id}" data-d="-1">-1</button>
-            <button class="btn btn-xs btn-primary adjBtn" data-id="${s.id}" data-d="5">+5</button>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <button class="btn btn-xs btn-secondary editStkBtn" data-id="${s.id}">✏️ Edit</button>
+              <button class="btn btn-xs btn-outline adjBtn" data-id="${s.id}" data-d="-1">-1</button>
+              <button class="btn btn-xs btn-primary adjBtn" data-id="${s.id}" data-d="5">+5</button>
+              <button class="btn btn-xs btn-danger delStkBtn" data-id="${s.id}">🗑️</button>
+            </div>
           </td>
         </tr>
       `;
     }).join("") || `<tr><td colspan="5" style="text-align:center;">No raw stock items added yet.</td></tr>`;
+    sub.querySelectorAll(".editStkBtn").forEach((b) => b.onclick = () => openStockModal(stockCache.find((x) => x.id == b.dataset.id)));
     sub.querySelectorAll(".adjBtn").forEach((b) => b.onclick = async () => {
       await fetch(`${API_BASE}/inventory?action=stock-adjust`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id, delta: Number(b.dataset.d) }) });
       load();
     });
-  }
-  document.getElementById("addStockBtn").onclick = async () => {
-    const name = prompt("Ingredient name (e.g. Basmati Rice, Chicken, Paneer):");
-    if (!name) return;
-    const qty = prompt("Current quantity:", "25");
-    const unit = prompt("Unit (kg / ltr / pcs):", "kg") || "kg";
-    await fetch(`${API_BASE}/inventory?action=stock-save`, {
-      method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest, name, current_qty: qty, unit, min_alert_qty: 5 })
+    sub.querySelectorAll(".delStkBtn").forEach((b) => b.onclick = async () => {
+      if (!(await confirmDialog("Delete Stock Item?", "Remove this raw material from stock alerts?"))) return;
+      await fetch(`${API_BASE}/inventory?action=stock-delete`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
+      load();
     });
-    load();
-  };
+  }
+  document.getElementById("addStockBtn").onclick = () => openStockModal(null);
   load();
 }
 
@@ -384,43 +466,160 @@ async function renderSuppliersPurchasesUI(sub) {
   const effRest = window.getEffectiveRestaurantId();
   const targetRest = effRest === "all" ? 1 : effRest;
   sub.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
       <h3>🚚 Suppliers &amp; Purchase Bills</h3>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button class="btn btn-secondary" id="addSupBtn">+ Add Supplier</button>
         <button class="btn btn-primary" id="addPurBtn">+ Record Purchase</button>
       </div>
     </div>
-    <div class="table-container"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Bill No</th><th>Total</th><th>Paid</th><th>Notes</th></tr></thead><tbody id="purBody"></tbody></table></div>
+    <h4 style="font-size:13.5px;color:var(--text2);margin-bottom:8px;">🏪 Vendors &amp; Suppliers</h4>
+    <div class="table-container" style="margin-bottom:18px;">
+      <table class="data-table"><thead><tr><th>Vendor Name</th><th>Contact Person</th><th>Phone</th><th>GSTIN</th><th>Actions</th></tr></thead><tbody id="supBody"></tbody></table>
+    </div>
+    <h4 style="font-size:13.5px;color:var(--text2);margin-bottom:8px;">🧾 Purchase Bills</h4>
+    <div class="table-container"><table class="data-table"><thead><tr><th>Date</th><th>Supplier</th><th>Bill No</th><th>Total</th><th>Paid</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="purBody"></tbody></table></div>
   `;
   let sups = [];
+  let purs = [];
+
+  function openSupplierModal(s = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${s ? `✏️ Edit Supplier: ${esc(s.name)}` : "🏪 Add Supplier"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="supForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Vendor / Supplier Name *</label><input id="spName" class="form-input" required value="${esc(s?.name || "")}"></div>
+          <div class="form-group"><label class="form-label">Contact Person</label><input id="spContact" class="form-input" value="${esc(s?.contact_person || "")}"></div>
+          <div class="form-group"><label class="form-label">Phone</label><input id="spPhone" class="form-input" value="${esc(s?.phone || "")}"></div>
+          <div class="form-group"><label class="form-label">Email</label><input type="email" id="spEmail" class="form-input" value="${esc(s?.email || "")}"></div>
+          <div class="form-group"><label class="form-label">GSTIN</label><input id="spGstin" class="form-input" value="${esc(s?.gstin || "")}"></div>
+          <div class="form-group"><label class="form-label">Address</label><input id="spAddr" class="form-input" value="${esc(s?.address || "")}"></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Supplier</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#supForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/inventory?action=supplier-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: s?.id || null,
+          restaurant_id: s?.restaurant_id || targetRest,
+          name: ov.querySelector("#spName").value.trim(),
+          contact_person: ov.querySelector("#spContact").value.trim() || null,
+          phone: ov.querySelector("#spPhone").value.trim() || null,
+          email: ov.querySelector("#spEmail").value.trim() || null,
+          gstin: ov.querySelector("#spGstin").value.trim() || null,
+          address: ov.querySelector("#spAddr").value.trim() || null
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
+  function openPurchaseModal(p = null) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    const pDate = p?.purchase_date ? String(p.purchase_date).slice(0, 10) : today();
+    ov.innerHTML = `<div class="modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;"><h3>${p ? `✏️ Edit Purchase Bill ${esc(p.bill_no || `#${p.id}`)}` : "🧾 Record Purchase Bill"}</h3><button type="button" class="btn btn-xs btn-outline closeM">&times;</button></div>
+      <form id="purForm" style="margin-top:10px;">
+        <div class="form-grid">
+          <div class="form-group"><label class="form-label">Supplier</label>
+            <select id="prSup" class="form-select">
+              <option value="">General Vendor</option>
+              ${sups.map((s) => `<option value="${s.id}" ${Number(p?.supplier_id) === Number(s.id) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group"><label class="form-label">Bill No</label><input id="prBill" class="form-input" value="${esc(p?.bill_no || "")}"></div>
+          <div class="form-group"><label class="form-label">Purchase Date</label><input type="date" id="prDate" class="form-input" value="${esc(pDate)}"></div>
+          <div class="form-group"><label class="form-label">Total Amount (₹) *</label><input type="number" step="0.01" id="prTotal" class="form-input" required value="${Number(p?.total_amount ?? 0)}"></div>
+          <div class="form-group"><label class="form-label">Paid Amount (₹)</label><input type="number" step="0.01" id="prPaid" class="form-input" value="${Number(p?.paid_amount ?? 0)}"></div>
+          <div class="form-group"><label class="form-label">Notes</label><input id="prNotes" class="form-input" value="${esc(p?.notes || "")}"></div>
+        </div>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Purchase Bill</button></div>
+      </form></div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#purForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch(`${API_BASE}/inventory?action=purchase-save`, {
+        method: "POST", headers: authHeaders(),
+        body: JSON.stringify({
+          id: p?.id || null,
+          restaurant_id: p?.restaurant_id || targetRest,
+          supplier_id: ov.querySelector("#prSup").value || null,
+          bill_no: ov.querySelector("#prBill").value.trim() || null,
+          purchase_date: ov.querySelector("#prDate").value,
+          total_amount: ov.querySelector("#prTotal").value,
+          paid_amount: ov.querySelector("#prPaid").value,
+          notes: ov.querySelector("#prNotes").value.trim() || null
+        })
+      });
+      const d = await res.json();
+      showToast(d.message || d.error, d.success ? "success" : "error");
+      ov.remove(); load();
+    };
+  }
+
   async function load() {
     const [sRes, pRes] = await Promise.all([
       fetch(`${API_BASE}/inventory?action=suppliers-list&restaurant_id=${effRest}`, { headers: authHeaders() }),
       fetch(`${API_BASE}/inventory?action=purchases-list&restaurant_id=${effRest}`, { headers: authHeaders() })
     ]);
     sups = (await sRes.json()).suppliers || [];
-    const purs = (await pRes.json()).purchases || [];
+    purs = (await pRes.json()).purchases || [];
+    document.getElementById("supBody").innerHTML = sups.map((s) => `
+      <tr>
+        <td><strong>${esc(s.name)}</strong>${s.address ? `<br><small style="color:var(--text3);">${esc(s.address)}</small>` : ""}</td>
+        <td>${esc(s.contact_person || "—")}</td>
+        <td>${esc(s.phone || "—")}</td>
+        <td><code>${esc(s.gstin || "—")}</code></td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editSupBtn" data-id="${s.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-danger delSupBtn" data-id="${s.id}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `).join("") || `<tr><td colspan="5" style="text-align:center;">No suppliers added yet.</td></tr>`;
+
     document.getElementById("purBody").innerHTML = purs.map((p) => `
-      <tr><td>${formatDate(p.purchase_date)}</td><td><strong>${esc(p.supplier_name || "General")}</strong></td><td>${esc(p.bill_no || "—")}</td><td>${formatCurrency(p.total_amount)}</td><td>${formatCurrency(p.paid_amount)}</td><td>${esc(p.notes || "—")}</td></tr>
-    `).join("") || `<tr><td colspan="6" style="text-align:center;">No purchase bills recorded yet.</td></tr>`;
-  }
-  document.getElementById("addSupBtn").onclick = async () => {
-    const name = prompt("Supplier / Vendor name:");
-    if (!name) return;
-    const phone = prompt("Phone:", "");
-    await fetch(`${API_BASE}/inventory?action=supplier-save`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ restaurant_id: targetRest, name, phone }) });
-    load();
-  };
-  document.getElementById("addPurBtn").onclick = async () => {
-    const amt = prompt("Purchase Bill Total (₹):", "0");
-    if (!amt) return;
-    const billNo = prompt("Bill No:", "");
-    await fetch(`${API_BASE}/inventory?action=purchase-create`, {
-      method: "POST", headers: authHeaders(),
-      body: JSON.stringify({ restaurant_id: targetRest, supplier_id: sups[0]?.id || null, bill_no: billNo, total_amount: amt, paid_amount: amt })
+      <tr>
+        <td>${formatDate(p.purchase_date)}</td>
+        <td><strong>${esc(p.supplier_name || "General")}</strong></td>
+        <td>${esc(p.bill_no || "—")}</td>
+        <td>${formatCurrency(p.total_amount)}</td>
+        <td>${formatCurrency(p.paid_amount)}</td>
+        <td>${esc(p.notes || "—")}</td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-xs btn-secondary editPurBtn" data-id="${p.id}">✏️ Edit</button>
+            <button class="btn btn-xs btn-danger delPurBtn" data-id="${p.id}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `).join("") || `<tr><td colspan="7" style="text-align:center;">No purchase bills recorded yet.</td></tr>`;
+
+    sub.querySelectorAll(".editSupBtn").forEach((b) => b.onclick = () => openSupplierModal(sups.find((x) => x.id == b.dataset.id)));
+    sub.querySelectorAll(".delSupBtn").forEach((b) => b.onclick = async () => {
+      if (!(await confirmDialog("Remove Supplier?", "Deactivate this vendor?"))) return;
+      await fetch(`${API_BASE}/inventory?action=supplier-delete`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
+      load();
     });
-    load();
-  };
+    sub.querySelectorAll(".editPurBtn").forEach((b) => b.onclick = () => openPurchaseModal(purs.find((x) => x.id == b.dataset.id)));
+    sub.querySelectorAll(".delPurBtn").forEach((b) => b.onclick = async () => {
+      if (!(await confirmDialog("Delete Purchase Bill?", "Permanently delete this purchase bill?"))) return;
+      await fetch(`${API_BASE}/inventory?action=purchase-delete`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ id: b.dataset.id }) });
+      load();
+    });
+  }
+  document.getElementById("addSupBtn").onclick = () => openSupplierModal(null);
+  document.getElementById("addPurBtn").onclick = () => openPurchaseModal(null);
   load();
 }

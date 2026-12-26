@@ -977,7 +977,7 @@ window.logout = logout;
 
 // ═══════════════ BOOTSTRAP ═══════════════
 function loadModules() {
-  const ver = "20261226_v4";
+  const ver = "20261226_v5";
   const files = [
     "/admin/modules/super-panel.js",
     "/admin/modules/analytics.js",
