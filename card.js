@@ -279,7 +279,7 @@
       if (caps?.apple_pkpass_ready) {
         fb.innerHTML = `✅ Apple Wallet Pass ready! ${specUrl ? `<a href="${esc(specUrl)}" style="color:var(--gold);font-weight:700;">Download Pass Descriptor</a> · ` : ""}Tap Share → Add to Home Screen or Apple Wallet.`;
       } else {
-        fb.innerHTML = `🍎 <strong>iPhone Apple Wallet / Home Screen Pass:</strong> Tap Safari <strong>Share (⬆️)</strong> → <strong>Add to Home Screen</strong> to pin your pass &amp; alerts.${specUrl ? ` (<a href="${esc(specUrl)}" target="_blank" style="color:var(--gold);font-weight:700;">View pass.json</a>)` : ""}`;
+        fb.innerHTML = `🍎 <strong>iPhone Apple Wallet / Home Screen Pass:</strong> Tap Safari <strong>Share (⬆️)</strong> → <strong>Add to Home Screen</strong> to pin your pass &amp; alerts.${specUrl ? ` ` : ""}`;
       }
     });
 
