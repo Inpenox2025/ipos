@@ -49,7 +49,7 @@
       font-family: 'Inter', system-ui, sans-serif;
       background: var(--bg);
       color: var(--text1);
-      padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+      padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px));
       transition: background-color 0.25s ease, color 0.25s ease;
     }
 
@@ -281,16 +281,114 @@
     }
     .cart-bar {
       position: fixed;
+      left: 10px;
+      right: 10px;
+      bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+      z-index: 55;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #991b1b, #b91c1c);
+      color: #ffffff;
+      padding: 11px 14px;
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+      animation: barSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .bottom-nav {
+      position: fixed;
       left: 0;
       right: 0;
       bottom: 0;
-      z-index: 50;
-      background: linear-gradient(135deg, #991b1b, #b91c1c);
-      color: #ffffff;
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-      box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.35);
-      animation: barSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+      z-index: 60;
+      background: var(--bg-elev);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      padding: 5px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
     }
+    .bnav-btn {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 6px 4px;
+      border-radius: 12px;
+      border: none;
+      background: transparent;
+      color: var(--text3);
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+    }
+    .bnav-btn .bicon { font-size: 18px; line-height: 1; }
+    .bnav-btn.active {
+      color: var(--crimson);
+      background: color-mix(in srgb, var(--crimson) 12%, transparent);
+    }
+    .bnav-badge {
+      position: absolute;
+      top: 3px;
+      right: 18%;
+      min-width: 17px;
+      height: 17px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--gold);
+      color: #111827;
+      font-size: 10px;
+      font-weight: 800;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    .app-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 15px;
+      margin-bottom: 12px;
+      box-shadow: var(--shadow);
+      animation: fadeSlideUp 0.25s ease;
+    }
+    .steps-track {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 4px;
+      margin: 10px 0 10px;
+    }
+    .step-cell { text-align: center; }
+    .step-bar { height: 5px; border-radius: 999px; background: var(--border); margin-bottom: 4px; }
+    .step-cell.active .step-bar { background: var(--gold); }
+    .step-cell.done .step-bar { background: var(--success); }
+    .step-lbl { font-size: 10px; color: var(--text3); font-weight: 600; }
+    .step-cell.active .step-lbl { color: var(--gold); font-weight: 800; }
+    .step-cell.done .step-lbl { color: var(--success); }
+    .wallet-mini-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .wallet-mini-btn {
+      padding: 10px 8px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-align: center;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .wallet-mini-btn.samsung { background: #1428a0; border-color: rgba(96, 165, 250, 0.5); }
+    .wallet-mini-btn.google { background: #1e293b; border-color: rgba(245, 158, 11, 0.45); }
+    @media (max-width: 440px) { .wallet-mini-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 360px) { .step-lbl { font-size: 9px; } }
     .cart-bar-inner {
       max-width: 1080px;
       margin: 0 auto;
@@ -403,7 +501,8 @@
       </div>
       <div class="top-actions">
         <span class="table-pill" id="qrTableBadge">📖 Browse Mode</span>
-        <a href="/card.html" class="home-link">🎁 Loyalty</a>
+        <button type="button" class="home-link" id="guestSessionPill" style="cursor:pointer;">👤 Sign In</button>
+        <a href="/track.html" id="topTrackLink" class="home-link">📦 Track</a>
         <a href="/" class="home-link">🏠 Home</a>
         <button type="button" class="theme-btn" id="menuThemeBtn" title="Switch Light / Dark Mode">☀️</button>
       </div>
@@ -411,49 +510,105 @@
   </header>
 
   <main class="wrap">
-    <div id="liveTrackerBox" style="display:none;"></div>
+    <!-- TAB 1: MENU -->
+    <section id="tabMenuView">
+      <div id="liveTrackerBox" style="display:none;"></div>
 
-    <div class="controls">
-      <input type="search" id="qrSearch" class="search-box" placeholder="🔍 Search dishes (Biryani, Starter, Naan...)">
-      <div class="diet-group">
-        <button type="button" class="diet-btn active" data-diet="all">All</button>
-        <button type="button" class="diet-btn" data-diet="veg">🟢 Veg</button>
-        <button type="button" class="diet-btn" data-diet="non_veg">🔺 Non-Veg</button>
-        <button type="button" class="diet-btn" data-diet="egg">🟡 Egg</button>
+      <div class="controls">
+        <input type="search" id="qrSearch" class="search-box" placeholder="🔍 Search dishes (Biryani, Starter, Naan...)">
+        <div class="diet-group">
+          <button type="button" class="diet-btn active" data-diet="all">All</button>
+          <button type="button" class="diet-btn" data-diet="veg">🟢 Veg</button>
+          <button type="button" class="diet-btn" data-diet="non_veg">🔺 Non-Veg</button>
+          <button type="button" class="diet-btn" data-diet="egg">🟡 Egg</button>
+        </div>
       </div>
-    </div>
 
-    <div id="qrCats" class="cats-strip"></div>
-    <div id="qrDishList" class="dish-list">Loading menu...</div>
+      <div id="qrCats" class="cats-strip"></div>
+      <div id="qrDishList" class="dish-list">Loading menu...</div>
+    </section>
+
+    <!-- TAB 2: LIVE MULTI-ROUND TRACKER & TABLE HISTORY -->
+    <section id="tabTrackView" style="display:none;"></section>
+
+    <!-- TAB 3: REWARDS / APPLE, GOOGLE & SAMSUNG WALLET -->
+    <section id="tabRewardsView" style="display:none;"></section>
+
+    <!-- TAB 4: GUEST ACCOUNT & DINING SESSION -->
+    <section id="tabAccountView" style="display:none;"></section>
   </main>
 
   <div class="cart-bar" id="cartBar" style="display:none;">
     <div class="cart-bar-inner">
       <div>
         <div style="font-weight:800;font-size:15px;" id="cartBarSummary">0 Items • ₹0</div>
-        <div style="font-size:11.5px;opacity:0.9;">Reviewed by Cashier/Waiter before Kitchen Order</div>
+        <div style="font-size:11.5px;opacity:0.9;">Reviewed by Staff • Session stays open until billing</div>
       </div>
       <button type="button" class="cart-btn" id="openCartBtn">Review &amp; Order →</button>
     </div>
   </div>
 
+  <!-- ZOMATO-STYLE BOTTOM APP NAVIGATION -->
+  <nav class="bottom-nav" aria-label="Menu App Navigation">
+    <button type="button" class="bnav-btn active" data-tab="menu">
+      <span class="bicon">🍲</span>
+      <span>Menu</span>
+    </button>
+    <button type="button" class="bnav-btn" data-tab="track">
+      <span class="bnav-badge" id="navTrackBadge">0</span>
+      <span class="bicon">📦</span>
+      <span>Track</span>
+    </button>
+    <button type="button" class="bnav-btn" data-tab="rewards">
+      <span class="bnav-badge" id="navRewardsBadge">0/6</span>
+      <span class="bicon">🎁</span>
+      <span>Rewards</span>
+    </button>
+    <button type="button" class="bnav-btn" data-tab="account">
+      <span class="bicon">👤</span>
+      <span id="navAccountLabel">Account</span>
+    </button>
+  </nav>
+
   <!-- CART CHECKOUT MODAL -->
   <div class="modal-bg" id="cartModal">
     <div class="sheet">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-        <h3 style="font-family:'Outfit',sans-serif;font-size:19px;">🛒 Your Table Order</h3>
+        <h3 style="font-family:'Outfit',sans-serif;font-size:19px;">🛒 Confirm Table Order</h3>
         <button type="button" id="closeCartModal" style="background:none;border:none;color:var(--text1);font-size:24px;cursor:pointer;">&times;</button>
       </div>
       <div id="cartItemsList" style="margin-bottom:14px;"></div>
       <div id="cartTotalsBox" style="padding:10px 12px;border-radius:10px;background:var(--bg);margin-bottom:12px;font-size:13.5px;"></div>
-      <input type="text" id="custNameInp" class="inp" placeholder="Your Name (optional)">
-      <input type="tel" id="custPhoneInp" class="inp" placeholder="Mobile Number (optional, for bill lookup)">
+      <div style="font-size:12px;color:var(--text3);margin-bottom:8px;">
+        Name &amp; Mobile Number are mandatory to maintain your table session until billing &amp; save loyalty stamps.
+      </div>
+      <input type="text" id="custNameInp" class="inp" required placeholder="Your Full Name *">
+      <input type="tel" id="custPhoneInp" class="inp" required placeholder="10-Digit Mobile Number * (Mandatory)">
       <input type="text" id="custNotesInp" class="inp" placeholder="Cooking notes (e.g. Less spicy, extra raita)">
       <div id="cartErrorBox" style="color:var(--danger);font-size:13px;margin-bottom:10px;display:none;"></div>
       <button type="button" id="placeOrderBtn" class="cart-btn" style="width:100%;padding:13px;font-size:15px;">✅ Place Table Order</button>
     </div>
   </div>
 
-  <script src="/qr-menu.js?v=20261226_v3"></script>
+  <!-- GUEST LOGIN MODAL (NAME + MANDATORY PHONE) -->
+  <div class="modal-bg" id="guestLoginModal">
+    <div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h3 style="font-family:'Outfit',sans-serif;font-size:19px;">👤 Guest Check-In / Sign In</h3>
+        <button type="button" id="closeGuestLoginModal" style="background:none;border:none;color:var(--text1);font-size:24px;cursor:pointer;">&times;</button>
+      </div>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:12px;line-height:1.45;">
+        Sign in with your <strong>Name</strong> and <strong>Mobile Number (Mandatory)</strong> to keep your table session active until billing, track every order round live, and collect loyalty stamps.
+      </p>
+      <form id="guestLoginForm">
+        <input type="text" id="glNameInp" class="inp" required minlength="2" placeholder="Your Full Name *">
+        <input type="tel" id="glPhoneInp" class="inp" required minlength="7" placeholder="10-Digit Mobile Number * (Mandatory)">
+        <div id="glErrBox" style="color:var(--danger);font-size:12.5px;margin-bottom:10px;display:none;"></div>
+        <button type="submit" id="glSubmitBtn" class="cart-btn" style="width:100%;padding:13px;font-size:15px;">🔓 Continue to Dining Session</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="/qr-menu.js?v=20261226_v4"></script>
 </body>
 </html>

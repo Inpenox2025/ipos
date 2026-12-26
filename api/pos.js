@@ -62,6 +62,113 @@ function buildGoogleWalletSaveUrl(program, card, restaurant, custName, origin) {
   }
 }
 
+function buildSamsungWalletSaveUrl(program, card, restaurant, custName, origin) {
+  const cardId = String(process.env.SAMSUNG_WALLET_CARD_ID || "").trim();
+  const partnerId = String(process.env.SAMSUNG_WALLET_PARTNER_ID || "").trim();
+  const privKeyRaw = String(process.env.SAMSUNG_WALLET_PRIVATE_KEY_PEM || "").trim().replace(/\\n/g, "\n");
+  if (!cardId || !partnerId || !privKeyRaw) return null;
+  try {
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", ver: 3 })).toString("base64url");
+    const required = Number(program.stamps_required || 6);
+    const stamps = Number(card.stamps_count || 0);
+    const nowMs = Date.now();
+    const passUrl = `${origin || ""}/card.html?c=${encodeURIComponent(card.card_code)}&t=${encodeURIComponent(card.card_token)}`;
+    const claims = {
+      iss: partnerId,
+      iat: Math.floor(nowMs / 1000),
+      jti: `${partnerId}-${card.card_code}-${nowMs}`,
+      data: {
+        card: {
+          type: "LOYALTY",
+          subType: "MEMBERSHIP",
+          data: [{
+            refId: card.card_code,
+            createdAt: nowMs,
+            updatedAt: nowMs,
+            language: "en",
+            attributes: {
+              title: program.program_name || "Royal Biryani Club",
+              subtitle: restaurant.name || "Sree Akshaya Inn",
+              memberName: custName || "VIP Guest",
+              membershipNumber: card.card_code,
+              points: `${stamps}/${required} Stamps`,
+              reward: program.reward_item_name || "Free Signature Biryani",
+              referralUrl: `${origin || ""}/card.html?ref=${encodeURIComponent(card.referral_code || "")}`,
+              reviewUrl: program.google_review_url || "",
+              bgColor: program.card_theme_color || "#991b1b"
+            },
+            barcode: {
+              type: "QR_CODE",
+              value: passUrl
+            }
+          }]
+        }
+      }
+    };
+    const body = Buffer.from(JSON.stringify(claims)).toString("base64url");
+    const signer = crypto.createSign("RSA-SHA256");
+    signer.update(`${header}.${body}`);
+    const sig = signer.sign(privKeyRaw, "base64url");
+    return `https://a.swallet.link/atw/v1/${encodeURIComponent(cardId)}#cdata=${header}.${body}.${sig}`;
+  } catch (_) {
+    return null;
+  }
+}
+
+function buildApplePassDescriptor(program, card, restaurant, custName, origin) {
+  const required = Number(program.stamps_required || 6);
+  const stamps = Number(card.stamps_count || 0);
+  const rewardsReady = Number(card.rewards_available || 0);
+  const restName = restaurant.name || "Sree Akshaya Inn";
+  const passUrl = `${origin || ""}/card.html?c=${encodeURIComponent(card.card_code)}&t=${encodeURIComponent(card.card_token)}`;
+  const refUrl = `${origin || ""}/card.html?ref=${encodeURIComponent(card.referral_code || "")}`;
+  const pass = {
+    formatVersion: 1,
+    passTypeIdentifier: String(process.env.APPLE_PASS_TYPE_ID || "pass.com.ipos.loyalty"),
+    teamIdentifier: String(process.env.APPLE_PASS_TEAM_ID || "IPOS000000"),
+    serialNumber: card.card_code,
+    organizationName: restName,
+    description: program.card_title || program.program_name || "Royal Biryani Club",
+    backgroundColor: program.card_theme_color || "#991b1b",
+    foregroundColor: "#ffffff",
+    labelColor: program.card_accent_color || "#f59e0b",
+    barcode: {
+      format: "PKBarcodeFormatQR",
+      message: passUrl,
+      messageEncoding: "iso-8859-1"
+    },
+    barcodes: [{
+      format: "PKBarcodeFormatQR",
+      message: passUrl,
+      messageEncoding: "iso-8859-1"
+    }],
+    storeCard: {
+      headerFields: [{ key: "stamps", label: "STAMPS", value: `${stamps} / ${required}` }],
+      primaryFields: [{ key: "reward", label: "CLUB REWARD", value: program.reward_item_name || "Free Signature Biryani" }],
+      secondaryFields: [
+        { key: "member", label: "MEMBER", value: custName || "VIP Guest" },
+        { key: "code", label: "CARD NO", value: card.card_code }
+      ],
+      auxiliaryFields: [
+        { key: "ready", label: "FREE REWARDS", value: `${rewardsReady} ready` }
+      ],
+      backFields: [
+        { key: "how", label: "HOW IT WORKS", value: `Collect ${required} stamps (${program.visit_cadence_days || 14}-day reminder cadence) to unlock ${program.reward_item_name || "Free Signature Biryani"}.` },
+        { key: "review", label: "GOOGLE REVIEW BONUS (+1 STAMP)", value: program.google_review_url || passUrl },
+        { key: "invite", label: "INVITE FRIENDS (BOTH GET +1 STAMP)", value: refUrl }
+      ]
+    }
+  };
+  if (program.latitude != null && program.longitude != null) {
+    pass.locations = [{
+      latitude: Number(program.latitude),
+      longitude: Number(program.longitude),
+      relevantText: `You're near ${restName}! Open your Loyalty Pass (${stamps}/${required} stamps) toward ${program.reward_item_name || "Free Biryani"}.`
+    }];
+  }
+  return pass;
+}
+
 async function nextBillNumber(sql, restaurantId) {
   const rows = await sql`
     INSERT INTO document_sequences (restaurant_id, document_type, prefix, current_number)
@@ -158,11 +265,15 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
       const isOverdue = daysSinceVisit >= lapseDays;
 
       const googleReady = Boolean(process.env.GOOGLE_WALLET_ISSUER_ID && process.env.GOOGLE_WALLET_SERVICE_ACCOUNT_JSON);
+      const samsungReady = Boolean(process.env.SAMSUNG_WALLET_CARD_ID && process.env.SAMSUNG_WALLET_PARTNER_ID && process.env.SAMSUNG_WALLET_PRIVATE_KEY_PEM);
       const appleReady = Boolean(process.env.APPLE_PASS_TYPE_ID && process.env.APPLE_PASS_TEAM_ID && process.env.APPLE_PASS_CERT_PEM);
       const proto = String(req.headers?.["x-forwarded-proto"] || "https");
       const host = String(req.headers?.host || "");
       const origin = host ? `${proto}://${host}` : "";
-      const googleSaveUrl = googleReady ? buildGoogleWalletSaveUrl(prog, c, { id: c.restaurant_id, name: c.restaurant_name }, c.customer_name, origin) : null;
+      const restInfo = { id: c.restaurant_id, name: c.restaurant_name };
+      const googleSaveUrl = googleReady ? buildGoogleWalletSaveUrl(prog, c, restInfo, c.customer_name, origin) : null;
+      const samsungSaveUrl = samsungReady ? buildSamsungWalletSaveUrl(prog, c, restInfo, c.customer_name, origin) : null;
+      const applePassSpecUrl = `/api/pos?action=public-loyalty-apple-pass&c=${encodeURIComponent(c.card_code)}&t=${encodeURIComponent(c.card_token)}`;
 
       return res.status(200).json({
         success: true,
@@ -193,8 +304,49 @@ module.exports = withRequestMonitor("pos", async function handler(req, res) {
         wallet_capabilities: {
           google_wallet_ready: Boolean(googleSaveUrl),
           google_wallet_save_url: googleSaveUrl,
-          apple_pkpass_ready: appleReady
+          samsung_wallet_ready: Boolean(samsungSaveUrl),
+          samsung_wallet_save_url: samsungSaveUrl,
+          apple_pkpass_ready: appleReady,
+          apple_pass_spec_url: applePassSpecUrl
         }
+      });
+    }
+
+    if (action === "public-loyalty-apple-pass") {
+      if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
+      const sql = getSQL();
+      await ensureCustomerAndLoyaltySchema(sql);
+      const cardCode = String(req.query?.c || "").trim();
+      const cardToken = String(req.query?.t || "").trim();
+      const rows = await sql`
+        SELECT lc.*, c.name AS customer_name, r.name AS restaurant_name
+        FROM loyalty_cards lc
+        JOIN customers c ON lc.customer_id = c.id
+        JOIN restaurants r ON lc.restaurant_id = r.id
+        WHERE UPPER(lc.card_code) = UPPER(${cardCode})
+        LIMIT 1
+      `;
+      if (!rows.length || !cardToken || rows[0].card_token !== cardToken) {
+        return res.status(403).json({ error: "Valid loyalty card token is required" });
+      }
+      const c = rows[0];
+      const prog = await getOrCreateLoyaltyProgram(sql, c.restaurant_id);
+      const proto = String(req.headers?.["x-forwarded-proto"] || "https");
+      const host = String(req.headers?.host || "");
+      const origin = host ? `${proto}://${host}` : "";
+      const passJson = buildApplePassDescriptor(prog, c, { id: c.restaurant_id, name: c.restaurant_name }, c.customer_name, origin);
+      const appleSigned = Boolean(process.env.APPLE_PASS_TYPE_ID && process.env.APPLE_PASS_TEAM_ID && process.env.APPLE_PASS_CERT_PEM);
+      if (String(req.query?.download || "") === "1" && typeof res.setHeader === "function") {
+        const safeName = String(c.card_code || "loyalty").replace(/[^A-Za-z0-9_-]/g, "_");
+        res.setHeader("Content-Disposition", `attachment; filename="loyalty-${safeName}.pass.json"`);
+      }
+      return res.status(200).json({
+        success: true,
+        signed_pkpass_ready: appleSigned,
+        signing_note: appleSigned
+          ? "Apple Wallet PassType certificate is active."
+          : "Unsigned pass.json descriptor ready; configure APPLE_PASS_TYPE_ID, APPLE_PASS_TEAM_ID, and APPLE_PASS_CERT_PEM for native .pkpass signing, or use Add to Home Screen for instant pass & alerts.",
+        pass_json: passJson
       });
     }
 

@@ -14,6 +14,7 @@
     { "source": "/vercel.json", "destination": "/api/auth?action=not-found" },
     { "source": "/wrangler.toml", "destination": "/api/auth?action=not-found" },
     { "source": "/dev-server.js", "destination": "/api/auth?action=not-found" },
+    { "source": "/orders", "destination": "/track.html" },
     { "source": "/api/setup", "destination": "/api/setup" },
     { "source": "/api/auth/login", "destination": "/api/auth?action=login" },
     { "source": "/api/auth/logout", "destination": "/api/auth?action=logout" },

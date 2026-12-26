@@ -5,6 +5,133 @@ const { toSafeInt, generateRandomToken, canAccessRestaurant, resolveTargetRestau
 const { withRequestMonitor } = require("../shared/securityMonitor");
 const { MODULE_AUDIT_TABLES, ensureAuditColumnsForTables, formatActorDisplayName } = require("../shared/auditTrail");
 const { safeEmitNotification } = require("../shared/notificationCenter");
+const { ensureCustomerAndLoyaltySchema, upsertCustomerProfile, getOrCreateLoyaltyCard, getOrCreateLoyaltyProgram } = require("../shared/loyaltyEngine");
+
+let orderBatchColEnsured = false;
+async function ensureOrderBatchColumn(sql) {
+  if (orderBatchColEnsured || !sql) return;
+  try {
+    await sql`ALTER TABLE order_items ADD COLUMN IF NOT EXISTS batch_no INT DEFAULT 1`;
+    orderBatchColEnsured = true;
+  } catch (_) {}
+}
+
+async function buildOrderTrackingPayload(sql, { orderRow, tableId = null, qrVerified = false, customerPhone = null, restaurantId = null }) {
+  await ensureOrderBatchColumn(sql);
+  let items = [];
+  let kots = [];
+  let rounds = [];
+
+  if (orderRow) {
+    const [oItems, oKots] = await Promise.all([
+      sql`SELECT id, item_name, food_type, variant, quantity, unit_price, line_total, notes, review_state, sent_to_kot, kot_id, COALESCE(batch_no, 1) AS batch_no, created_at FROM order_items WHERE order_id = ${orderRow.id} ORDER BY id ASC`,
+      sql`SELECT id, kot_number, round_no, status, notes, created_at, started_at, ready_at, served_at FROM kot_tickets WHERE order_id = ${orderRow.id} ORDER BY round_no ASC, id ASC`
+    ]);
+    items = oItems;
+    kots = oKots;
+
+    const kotById = new Map(oKots.map((k) => [k.id, k]));
+    const groupMap = new Map();
+    for (const it of oItems) {
+      const key = it.kot_id ? `kot_${it.kot_id}` : it.review_state === "rejected" ? "rejected" : `pending_${it.batch_no || 1}`;
+      if (!groupMap.has(key)) {
+        const k = it.kot_id ? kotById.get(it.kot_id) : null;
+        groupMap.set(key, {
+          key,
+          round_no: k ? k.round_no : Number(it.batch_no || 1),
+          kot_number: k ? k.kot_number : null,
+          kot_status: k ? k.status : null,
+          created_at: k ? k.created_at : it.created_at,
+          ready_at: k ? k.ready_at : null,
+          served_at: k ? k.served_at : null,
+          items: []
+        });
+      }
+      groupMap.get(key).items.push(it);
+    }
+
+    let rIdx = 0;
+    for (const grp of groupMap.values()) {
+      if (grp.key === "rejected" && orderRow.status !== "cancelled") {
+        rounds.push({
+          ...grp,
+          round_no: ++rIdx,
+          status: "rejected",
+          stage_step: 0,
+          stage_label: "❌ Declined / Adjusted by Staff",
+          round_total: 0
+        });
+        continue;
+      }
+      rIdx++;
+      const activeItems = grp.items.filter((x) => x.review_state !== "rejected");
+      const roundTotal = Math.round(activeItems.reduce((s, x) => s + Number(x.line_total || 0), 0) * 100) / 100;
+      let status = "pending_review";
+      let stageStep = 1;
+      let stageLabel = "⏳ Waiting Staff Review";
+
+      if (orderRow.status === "cancelled") {
+        status = "cancelled"; stageStep = 0; stageLabel = "❌ Order Cancelled";
+      } else if (orderRow.status === "completed" || orderRow.payment_status === "paid") {
+        status = "settled"; stageStep = 5; stageLabel = "✅ Served & Bill Settled";
+      } else if (grp.kot_number) {
+        if (grp.kot_status === "served") { status = "served"; stageStep = 5; stageLabel = "🍽️ Served at Table"; }
+        else if (grp.kot_status === "ready") { status = "ready"; stageStep = 4; stageLabel = "🔔 Ready to Serve!"; }
+        else if (grp.kot_status === "preparing") { status = "preparing"; stageStep = 3; stageLabel = `🔥 Cooking in Kitchen (${grp.kot_number})`; }
+        else { status = "approved"; stageStep = 2; stageLabel = `✅ Sent to Kitchen (${grp.kot_number})`; }
+      } else if (!activeItems.some((x) => x.review_state === "pending") && orderRow.review_status === "approved") {
+        status = "approved"; stageStep = 2; stageLabel = "✅ Confirmed";
+      }
+
+      rounds.push({
+        key: grp.key,
+        round_no: rIdx,
+        kot_number: grp.kot_number,
+        status,
+        stage_step: stageStep,
+        stage_label: stageLabel,
+        created_at: grp.created_at,
+        ready_at: grp.ready_at,
+        served_at: grp.served_at,
+        round_total: roundTotal,
+        items: grp.items
+      });
+    }
+  }
+
+  let tableHistory = [];
+  const cleanPhone = customerPhone && String(customerPhone).trim().length >= 7 ? String(customerPhone).trim() : null;
+  if ((qrVerified && tableId) || (cleanPhone && restaurantId)) {
+    const histRows = qrVerified && tableId
+      ? await sql`
+          SELECT o.id, o.order_number, o.tracking_token, o.status, o.review_status, o.payment_status,
+                 o.customer_name, o.customer_phone, o.grand_total, o.created_at, o.completed_at,
+                 dt.table_code, b.bill_number,
+                 (SELECT STRING_AGG(oi.item_name || ' ×' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id = o.id AND oi.review_state != 'rejected') AS items_summary
+          FROM orders o
+          LEFT JOIN dining_tables dt ON o.table_id = dt.id
+          LEFT JOIN bills b ON b.order_id = o.id AND b.status = 'paid'
+          WHERE o.table_id = ${tableId} OR (${Boolean(cleanPhone)} AND o.restaurant_id = ${restaurantId || 0} AND o.customer_phone = ${cleanPhone || ""})
+          ORDER BY o.id DESC
+          LIMIT 25
+        `
+      : await sql`
+          SELECT o.id, o.order_number, o.tracking_token, o.status, o.review_status, o.payment_status,
+                 o.customer_name, o.customer_phone, o.grand_total, o.created_at, o.completed_at,
+                 dt.table_code, b.bill_number,
+                 (SELECT STRING_AGG(oi.item_name || ' ×' || oi.quantity, ', ') FROM order_items oi WHERE oi.order_id = o.id AND oi.review_state != 'rejected') AS items_summary
+          FROM orders o
+          LEFT JOIN dining_tables dt ON o.table_id = dt.id
+          LEFT JOIN bills b ON b.order_id = o.id AND b.status = 'paid'
+          WHERE o.restaurant_id = ${restaurantId || 1} AND o.customer_phone = ${cleanPhone}
+          ORDER BY o.id DESC
+          LIMIT 25
+        `;
+    tableHistory = histRows;
+  }
+
+  return { items, kots, rounds, tableHistory };
+}
 
 async function nextSequence(sql, restaurantId, docType, prefix) {
   const rows = await sql`
@@ -103,22 +230,36 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
           };
           if (tRows[0].current_order_id) {
             const oRows = await sql`
-              SELECT id, order_number, tracking_token, status, review_status, subtotal, tax_amount, grand_total, created_at
+              SELECT id, order_number, tracking_token, customer_name, customer_phone, status, review_status, payment_status, subtotal, tax_amount, grand_total, created_at
               FROM orders WHERE id = ${tRows[0].current_order_id} AND status = 'open' LIMIT 1
             `;
             if (oRows.length) {
-              const oItems = await sql`
-                SELECT id, item_name, food_type, variant, quantity, unit_price, line_total, review_state, sent_to_kot
-                FROM order_items WHERE order_id = ${oRows[0].id} AND review_state != 'rejected'
-                ORDER BY id ASC
-              `;
-              const kots = await sql`
-                SELECT kot_number, round_no, status, created_at FROM kot_tickets WHERE order_id = ${oRows[0].id} ORDER BY id DESC
-              `;
-              activeTableOrder = { ...oRows[0], items: oItems, kots };
+              const built = await buildOrderTrackingPayload(sql, {
+                orderRow: oRows[0],
+                tableId: tRows[0].id,
+                qrVerified: tableInfo.token_verified,
+                customerPhone: oRows[0].customer_phone,
+                restaurantId: rest.id
+              });
+              activeTableOrder = { ...oRows[0], items: built.items, kots: built.kots, rounds: built.rounds, table_history: built.tableHistory };
             }
           }
         }
+      }
+
+      const loyaltyProg = await getOrCreateLoyaltyProgram(sql, rest.id).catch(() => null);
+      const guestPhoneParam = String(req.query.phone || "").trim();
+      let restoredLoyalty = null;
+      const lookupPhone = guestPhoneParam.length >= 7 ? guestPhoneParam : activeTableOrder?.customer_phone || "";
+      if (lookupPhone.length >= 7) {
+        const lcRows = await sql`
+          SELECT lc.card_code, lc.card_token, lc.stamps_count, lc.rewards_available, lc.referral_code, c.name AS customer_name, c.phone AS customer_phone
+          FROM loyalty_cards lc
+          JOIN customers c ON lc.customer_id = c.id
+          WHERE lc.restaurant_id = ${rest.id} AND c.phone = ${lookupPhone}
+          LIMIT 1
+        `.catch(() => []);
+        if (lcRows.length) restoredLoyalty = lcRows[0];
       }
 
       const [categories, items] = await Promise.all([
@@ -156,8 +297,99 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
         restaurants: allRestaurants,
         table: tableInfo,
         active_order: activeTableOrder,
+        loyalty_program: loyaltyProg,
+        loyalty_card: restoredLoyalty,
         categories,
         items: mappedItems
+      });
+    }
+
+    if (action === "public-guest-login") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      await ensureCustomerAndLoyaltySchema(sql);
+      const b = req.body || {};
+      const name = String(b.customer_name || b.name || "").trim();
+      const rawPhone = String(b.customer_phone || b.phone || "").trim();
+      const digits = rawPhone.replace(/\D/g, "");
+      if (name.length < 2 || digits.length < 7) {
+        return res.status(400).json({ error: "Please enter your Name and a valid Mobile Number (minimum 7 digits)." });
+      }
+      const restId = toSafeInt(b.restaurant_id, 1);
+      const tableId = toSafeInt(b.table_id);
+      const qrToken = String(b.qr_token || b.code || "").trim();
+
+      let targetRestId = restId;
+      let qrVerified = false;
+      let currentOrderId = null;
+
+      if (tableId && qrToken) {
+        const tRows = await sql`SELECT id, restaurant_id, qr_token, current_order_id FROM dining_tables WHERE id = ${tableId} AND is_active = true LIMIT 1`;
+        if (tRows.length && tRows[0].qr_token === qrToken) {
+          targetRestId = tRows[0].restaurant_id;
+          qrVerified = true;
+          currentOrderId = tRows[0].current_order_id;
+        }
+      }
+
+      const cust = await upsertCustomerProfile(sql, targetRestId, { name, phone: rawPhone, visitIncrement: 0, spentIncrement: 0 });
+      const { card } = await getOrCreateLoyaltyCard(sql, targetRestId, cust.id);
+      const program = await getOrCreateLoyaltyProgram(sql, targetRestId);
+
+      let activeOrder = null;
+      if (currentOrderId) {
+        const oRows = await sql`
+          SELECT id, order_number, tracking_token, customer_name, customer_phone, status, review_status, payment_status, subtotal, tax_amount, grand_total, created_at
+          FROM orders WHERE id = ${currentOrderId} AND status = 'open' LIMIT 1
+        `;
+        if (oRows.length) {
+          await sql`
+            UPDATE orders
+            SET customer_id = COALESCE(customer_id, ${cust.id}),
+                customer_name = ${name},
+                customer_phone = ${rawPhone}
+            WHERE id = ${oRows[0].id}
+          `.catch(() => {});
+          const built = await buildOrderTrackingPayload(sql, {
+            orderRow: oRows[0], tableId, qrVerified, customerPhone: rawPhone, restaurantId: targetRestId
+          });
+          activeOrder = { ...oRows[0], customer_name: name, customer_phone: rawPhone, ...built };
+        }
+      }
+
+      if (!activeOrder) {
+        const openByPhone = await sql`
+          SELECT o.id, o.order_number, o.tracking_token, o.customer_name, o.customer_phone, o.status, o.review_status, o.payment_status, o.subtotal, o.tax_amount, o.grand_total, o.created_at, dt.table_code, f.name AS floor_name
+          FROM orders o
+          LEFT JOIN dining_tables dt ON o.table_id = dt.id
+          LEFT JOIN floors f ON o.floor_id = f.id
+          WHERE o.restaurant_id = ${targetRestId} AND o.customer_phone = ${rawPhone} AND o.status = 'open'
+          ORDER BY o.id DESC LIMIT 1
+        `;
+        if (openByPhone.length) {
+          const built = await buildOrderTrackingPayload(sql, {
+            orderRow: openByPhone[0], tableId, qrVerified, customerPhone: rawPhone, restaurantId: targetRestId
+          });
+          activeOrder = { ...openByPhone[0], ...built };
+        }
+      }
+
+      const histOnly = activeOrder?.tableHistory || (await buildOrderTrackingPayload(sql, {
+        orderRow: null, tableId, qrVerified, customerPhone: rawPhone, restaurantId: targetRestId
+      })).tableHistory;
+
+      return res.status(200).json({
+        success: true,
+        guest: { id: cust.id, name: cust.name, phone: cust.phone },
+        active_order: activeOrder,
+        table_history: histOnly,
+        loyalty_program: program,
+        loyalty_card: {
+          card_code: card.card_code,
+          card_token: card.card_token,
+          stamps_count: card.stamps_count,
+          rewards_available: card.rewards_available,
+          referral_code: card.referral_code
+        }
       });
     }
 
@@ -241,9 +473,23 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
         }
       }
 
-      const custName = b.customer_name ? String(b.customer_name).trim().slice(0, 120) : `Table ${tbl.table_code} Guest`;
-      const custPhone = b.customer_phone ? String(b.customer_phone).trim().slice(0, 25) : null;
+      const custName = b.customer_name ? String(b.customer_name).trim().slice(0, 120) : "";
+      const custPhone = b.customer_phone ? String(b.customer_phone).trim().slice(0, 25) : "";
+      const phoneDigits = custPhone.replace(/\D/g, "");
+      if (custName.length < 2 || phoneDigits.length < 7) {
+        return res.status(400).json({
+          error: "Name and valid Mobile Number are mandatory to place an order.",
+          requires_guest_login: true
+        });
+      }
       const orderNotes = b.notes ? String(b.notes).trim().slice(0, 300) : null;
+
+      await ensureOrderBatchColumn(sql);
+      await ensureCustomerAndLoyaltySchema(sql);
+      const cust = await upsertCustomerProfile(sql, tbl.restaurant_id, {
+        name: custName, phone: custPhone, visitIncrement: 0, spentIncrement: 0
+      });
+      const { card: guestCard } = await getOrCreateLoyaltyCard(sql, tbl.restaurant_id, cust.id);
 
       if (!orderId) {
         orderNumber = await nextSequence(sql, tbl.restaurant_id, "order", "ORD-");
@@ -251,11 +497,11 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
         const ordRows = await sql`
           INSERT INTO orders (
             restaurant_id, order_number, tracking_token, table_id, floor_id,
-            customer_name, customer_phone, order_type, source, review_status,
+            customer_id, customer_name, customer_phone, order_type, source, review_status,
             status, payment_status, notes
           ) VALUES (
             ${tbl.restaurant_id}, ${orderNumber}, ${trackingToken}, ${tbl.id}, ${tbl.floor_id},
-            ${custName}, ${custPhone}, 'dine_in', 'qr', 'pending_review',
+            ${cust.id}, ${custName}, ${custPhone}, 'dine_in', 'qr', 'pending_review',
             'open', 'unpaid', ${orderNotes}
           )
           RETURNING id
@@ -265,22 +511,28 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
         await sql`
           UPDATE orders
           SET review_status = 'pending_review',
-              notes = COALESCE(NULLIF(${orderNotes}, ''), notes),
-              customer_name = COALESCE(NULLIF(${b.customer_name ? String(b.customer_name).trim() : ""}, ''), customer_name),
-              customer_phone = COALESCE(NULLIF(${custPhone || ""}, ''), customer_phone)
+              customer_id = COALESCE(${cust.id}, customer_id),
+              notes = COALESCE(NULLIF(${orderNotes || ""}, ''), notes),
+              customer_name = COALESCE(NULLIF(${custName}, ''), customer_name),
+              customer_phone = COALESCE(NULLIF(${custPhone}, ''), customer_phone)
           WHERE id = ${orderId}
         `;
       }
+
+      const maxBatchRows = await sql`
+        SELECT COALESCE(MAX(batch_no), 0)::int AS max_b FROM order_items WHERE order_id = ${orderId}
+      `;
+      const nextBatchNo = (maxBatchRows[0]?.max_b || 0) + 1;
 
       for (const ln of normalizedLines) {
         await sql`
           INSERT INTO order_items (
             order_id, menu_item_id, item_name, food_type, variant, quantity,
-            unit_price, gst_rate, line_total, notes, sent_to_kot, batch_source, review_state
+            unit_price, gst_rate, line_total, notes, sent_to_kot, batch_source, review_state, batch_no
           ) VALUES (
             ${orderId}, ${ln.menu_item_id}, ${ln.item_name}, ${ln.food_type}, ${ln.variant},
             ${ln.quantity}, ${ln.unit_price}, ${ln.gst_rate}, ${ln.line_total}, ${ln.notes},
-            false, 'qr', 'pending_review'
+            false, 'qr', 'pending_review', ${nextBatchNo}
           )
         `;
       }
@@ -311,37 +563,124 @@ module.exports = withRequestMonitor("orders", async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        message: "Order sent to Cashier/Waiter for quick review and kitchen KOT!",
+        message: `Order Batch #${nextBatchNo} sent to Cashier/Waiter for review & kitchen KOT!`,
         order: {
           id: orderId,
           order_number: orderNumber,
           tracking_token: trackingToken,
+          batch_no: nextBatchNo,
           review_status: "pending_review",
           table_code: tbl.table_code,
+          customer_name: custName,
+          customer_phone: custPhone,
           ...totals
-        }
+        },
+        loyalty_card: guestCard ? {
+          card_code: guestCard.card_code,
+          card_token: guestCard.card_token,
+          stamps_count: guestCard.stamps_count,
+          rewards_available: guestCard.rewards_available,
+          referral_code: guestCard.referral_code
+        } : null
       });
     }
 
     if (action === "public-order-status") {
       const orderId = toSafeInt(req.query.order_id);
       const token = String(req.query.tracking_token || "").trim();
-      if (!orderId || !token) return res.status(400).json({ error: "order_id and tracking_token required" });
-      const rows = await sql`
-        SELECT o.id, o.order_number, o.status, o.review_status, o.payment_status, o.subtotal,
-               o.tax_amount, o.grand_total, o.rejection_reason, o.created_at, dt.table_code, f.name AS floor_name
-        FROM orders o
-        LEFT JOIN dining_tables dt ON o.table_id = dt.id
-        LEFT JOIN floors f ON o.floor_id = f.id
-        WHERE o.id = ${orderId} AND o.tracking_token = ${token}
-        LIMIT 1
-      `;
-      if (!rows.length) return res.status(404).json({ error: "Order not found" });
-      const [items, kots] = await Promise.all([
-        sql`SELECT id, item_name, food_type, variant, quantity, unit_price, line_total, review_state, sent_to_kot FROM order_items WHERE order_id = ${orderId} ORDER BY id ASC`,
-        sql`SELECT kot_number, round_no, status, created_at, ready_at, served_at FROM kot_tickets WHERE order_id = ${orderId} ORDER BY id DESC`
-      ]);
-      return res.status(200).json({ success: true, order: rows[0], items, kots });
+      const tableId = toSafeInt(req.query.t || req.query.table_id);
+      const qrToken = String(req.query.code || req.query.qr_token || "").trim();
+      const phone = String(req.query.phone || "").trim();
+      const restId = toSafeInt(req.query.r || req.query.restaurant_id);
+
+      let orderRow = null;
+      let qrVerified = false;
+      let resolvedRestId = restId || 1;
+      let tableInfo = null;
+
+      if (tableId && qrToken) {
+        const tRows = await sql`
+          SELECT dt.id, dt.restaurant_id, dt.table_code, dt.qr_token, dt.current_order_id, f.name AS floor_name
+          FROM dining_tables dt
+          LEFT JOIN floors f ON dt.floor_id = f.id
+          WHERE dt.id = ${tableId} AND dt.is_active = true LIMIT 1
+        `;
+        if (tRows.length && tRows[0].qr_token === qrToken) {
+          qrVerified = true;
+          resolvedRestId = tRows[0].restaurant_id;
+          tableInfo = { id: tRows[0].id, table_code: tRows[0].table_code, floor_name: tRows[0].floor_name };
+        }
+      }
+
+      if (orderId && token) {
+        const rows = await sql`
+          SELECT o.id, o.restaurant_id, o.table_id, o.order_number, o.tracking_token, o.customer_name, o.customer_phone,
+                 o.status, o.review_status, o.payment_status, o.subtotal, o.tax_amount, o.grand_total,
+                 o.rejection_reason, o.created_at, o.completed_at, dt.table_code, f.name AS floor_name
+          FROM orders o
+          LEFT JOIN dining_tables dt ON o.table_id = dt.id
+          LEFT JOIN floors f ON o.floor_id = f.id
+          WHERE o.id = ${orderId} AND o.tracking_token = ${token}
+          LIMIT 1
+        `;
+        if (rows.length) {
+          orderRow = rows[0];
+          resolvedRestId = orderRow.restaurant_id;
+        }
+      } else if (qrVerified && tableId) {
+        const rows = await sql`
+          SELECT o.id, o.restaurant_id, o.table_id, o.order_number, o.tracking_token, o.customer_name, o.customer_phone,
+                 o.status, o.review_status, o.payment_status, o.subtotal, o.tax_amount, o.grand_total,
+                 o.rejection_reason, o.created_at, o.completed_at, dt.table_code, f.name AS floor_name
+          FROM orders o
+          LEFT JOIN dining_tables dt ON o.table_id = dt.id
+          LEFT JOIN floors f ON o.floor_id = f.id
+          WHERE o.table_id = ${tableId} AND o.status = 'open'
+          ORDER BY o.id DESC LIMIT 1
+        `;
+        if (rows.length) orderRow = rows[0];
+      } else if (phone.length >= 7) {
+        const rows = await sql`
+          SELECT o.id, o.restaurant_id, o.table_id, o.order_number, o.tracking_token, o.customer_name, o.customer_phone,
+                 o.status, o.review_status, o.payment_status, o.subtotal, o.tax_amount, o.grand_total,
+                 o.rejection_reason, o.created_at, o.completed_at, dt.table_code, f.name AS floor_name
+          FROM orders o
+          LEFT JOIN dining_tables dt ON o.table_id = dt.id
+          LEFT JOIN floors f ON o.floor_id = f.id
+          WHERE o.customer_phone = ${phone} AND (${!restId} OR o.restaurant_id = ${restId || 0})
+          ORDER BY o.id DESC LIMIT 1
+        `;
+        if (rows.length) {
+          orderRow = rows[0];
+          resolvedRestId = orderRow.restaurant_id;
+        }
+      } else {
+        return res.status(400).json({ error: "Provide order_id + tracking_token, table QR credentials, or registered mobile number." });
+      }
+
+      if (!orderRow && !qrVerified && phone.length < 7) {
+        return res.status(404).json({ error: "Order not found" });
+      }
+
+      const restRows = await sql`SELECT id, name, city, phone, slug FROM restaurants WHERE id = ${resolvedRestId} LIMIT 1`;
+      const built = await buildOrderTrackingPayload(sql, {
+        orderRow,
+        tableId: orderRow?.table_id || tableId,
+        qrVerified,
+        customerPhone: phone || orderRow?.customer_phone,
+        restaurantId: resolvedRestId
+      });
+
+      return res.status(200).json({
+        success: true,
+        restaurant: restRows[0] || null,
+        table: tableInfo,
+        order: orderRow,
+        items: built.items,
+        kots: built.kots,
+        rounds: built.rounds,
+        table_history: built.tableHistory
+      });
     }
 
     // ═══════════════ AUTHENTICATED STAFF / POS / KOT ROUTES ═══════════════

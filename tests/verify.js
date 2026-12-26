@@ -112,7 +112,13 @@ async function run() {
   assert(fs.existsSync(path.join(ROOT, "public", "index.html")), "public/index.html missing");
   assert(fs.existsSync(path.join(ROOT, "public", "menu.html")), "public/menu.html missing");
   assert(fs.existsSync(path.join(ROOT, "public", "card.html")), "public/card.html missing");
+  assert(fs.existsSync(path.join(ROOT, "public", "track.html")), "public/track.html missing");
+  assert(fs.existsSync(path.join(ROOT, "public", "track.js")), "public/track.js missing");
   assert(fs.existsSync(path.join(ROOT, "public", "admin", "dashboard.html")), "public/admin/dashboard.html missing");
+  const menuHtmlSrc = fs.readFileSync(path.join(ROOT, "public", "menu.html"), "utf8");
+  const cardJsSrc = fs.readFileSync(path.join(ROOT, "public", "card.js"), "utf8");
+  assert(menuHtmlSrc.includes("bottom-nav") && menuHtmlSrc.includes("guestLoginModal"), "menu.html must include Zomato-style bottom nav and guest login modal");
+  assert(cardJsSrc.includes("samsungWallet") && cardJsSrc.includes("appleWalletBtn"), "card.js must support Apple, Google and Samsung Wallet buttons");
   assert(!fs.existsSync(path.join(ROOT, "public", "shared")), "shared/ must NOT be copied to public/");
   console.log("   OK (Vercel public/ build output verified)");
 
@@ -594,6 +600,242 @@ async function run() {
     });
     assert.strictEqual(saveCustRes.status, 200);
     console.log("   OK (Customer save, 6-stamp Free Biryani reward unlock, dual-stamp Referral & Google Review verified)");
+
+    console.log("13. Verifying Persistent Session, Mandatory Name+Phone, Multi-Round Tracking, & 3-Wallet Capabilities...");
+    const ordersRouteHandler = require("../api/orders");
+    const cryptoNode = require("node:crypto");
+    const rsaPair = cryptoNode.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const prevSamsungEnv = {
+      SAMSUNG_WALLET_CARD_ID: process.env.SAMSUNG_WALLET_CARD_ID,
+      SAMSUNG_WALLET_PARTNER_ID: process.env.SAMSUNG_WALLET_PARTNER_ID,
+      SAMSUNG_WALLET_PRIVATE_KEY_PEM: process.env.SAMSUNG_WALLET_PRIVATE_KEY_PEM
+    };
+    process.env.SAMSUNG_WALLET_CARD_ID = "SWC_TEST_01";
+    process.env.SAMSUNG_WALLET_PARTNER_ID = "IPOS_PARTNER_1";
+    process.env.SAMSUNG_WALLET_PRIVATE_KEY_PEM = rsaPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    try {
+
+    let tableCurrentOrderId = null;
+    let nextBatchCounter = 0;
+
+    globalThis.fetch = async (_url, opts) => {
+      const body = JSON.parse(opts?.body || "{}");
+      const q = String(body.query || "");
+      const params = Array.isArray(body.params) ? body.params : [];
+      let fields = [];
+      let rows = [];
+
+      if (/FROM dining_tables dt/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "floor_id", dataTypeID: 23 }, { name: "table_code", dataTypeID: 25 },
+          { name: "qr_token", dataTypeID: 25 }, { name: "current_order_id", dataTypeID: 23 },
+          { name: "floor_name", dataTypeID: 25 }
+        ];
+        rows = [["5", "1", "1", "AC-01", "valid_qr_tok", tableCurrentOrderId ? String(tableCurrentOrderId) : null, "AC Family Hall"]];
+      } else if (/FROM dining_tables WHERE id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "qr_token", dataTypeID: 25 }, { name: "current_order_id", dataTypeID: 23 }
+        ];
+        rows = [["5", "1", "valid_qr_tok", tableCurrentOrderId ? String(tableCurrentOrderId) : null]];
+      } else if (/FROM menu_items[\s\S]*is_active = true/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 },
+          { name: "food_type", dataTypeID: 25 }, { name: "price", dataTypeID: 1700 },
+          { name: "half_price", dataTypeID: 1700 }, { name: "gst_rate", dataTypeID: 1700 },
+          { name: "is_available", dataTypeID: 16 }
+        ];
+        rows = [["101", "Chicken Dum Biryani", "non_veg", "320", null, "5", "t"]];
+      } else if (/FROM orders[\s\S]*WHERE id = .* AND status = 'open'/i.test(q)) {
+        if (tableCurrentOrderId) {
+          fields = [
+            { name: "id", dataTypeID: 23 }, { name: "order_number", dataTypeID: 25 }, { name: "tracking_token", dataTypeID: 25 },
+            { name: "customer_name", dataTypeID: 25 }, { name: "customer_phone", dataTypeID: 25 },
+            { name: "status", dataTypeID: 25 }, { name: "review_status", dataTypeID: 25 }, { name: "payment_status", dataTypeID: 25 },
+            { name: "subtotal", dataTypeID: 1700 }, { name: "tax_amount", dataTypeID: 1700 }, { name: "grand_total", dataTypeID: 1700 },
+            { name: "created_at", dataTypeID: 25 }
+          ];
+          rows = [[String(tableCurrentOrderId), "ORD-0055", "trk_55", "Ramesh", "9876543210", "open", "pending_review", "unpaid", "640", "32", "672", "2026-12-26T12:00:00Z"]];
+        }
+      } else if (/SELECT \* FROM customers WHERE restaurant_id = .* AND phone =/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }, { name: "phone", dataTypeID: 25 }];
+        rows = [["50", "1", "Ramesh", "9876543210"]];
+      } else if (/UPDATE customers[\s\S]*RETURNING \*/i.test(q)) {
+        fields = [{ name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 }, { name: "phone", dataTypeID: 25 }];
+        rows = [["50", "1", "Ramesh", "9876543210"]];
+      } else if (/SELECT \* FROM loyalty_cards WHERE restaurant_id = .* AND customer_id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 },
+          { name: "stamps_count", dataTypeID: 23 }, { name: "lifetime_stamps", dataTypeID: 23 },
+          { name: "rewards_available", dataTypeID: 23 }, { name: "rewards_redeemed", dataTypeID: 23 },
+          { name: "referral_code", dataTypeID: 25 }, { name: "review_submitted", dataTypeID: 16 }
+        ];
+        rows = [["10", "1", "50", loyaltyCardState.card_code, loyaltyCardState.card_token, String(loyaltyCardState.stamps_count), String(loyaltyCardState.lifetime_stamps), String(loyaltyCardState.rewards_available), "0", loyaltyCardState.referral_code, "f"]];
+      } else if (/FROM loyalty_programs WHERE restaurant_id/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 },
+          { name: "program_name", dataTypeID: 25 }, { name: "stamps_required", dataTypeID: 23 },
+          { name: "reward_item_name", dataTypeID: 25 }, { name: "visit_cadence_days", dataTypeID: 23 },
+          { name: "lapse_reminder_days", dataTypeID: 23 }, { name: "latitude", dataTypeID: 1700 },
+          { name: "longitude", dataTypeID: 1700 }, { name: "card_theme_color", dataTypeID: 25 },
+          { name: "card_accent_color", dataTypeID: 25 }, { name: "is_active", dataTypeID: 16 }
+        ];
+        rows = [["1", "1", "Royal Biryani Club", "6", "Free Signature Biryani", "14", "21", "16.8364", "82.0258", "#991b1b", "#f59e0b", "t"]];
+      } else if (/INSERT INTO document_sequences/i.test(q)) {
+        fields = [{ name: "current_number", dataTypeID: 23 }];
+        rows = [["55"]];
+      } else if (/INSERT INTO orders/i.test(q)) {
+        tableCurrentOrderId = 55;
+        fields = [{ name: "id", dataTypeID: 23 }];
+        rows = [["55"]];
+      } else if (/COALESCE\(MAX\(batch_no\)/i.test(q)) {
+        fields = [{ name: "max_b", dataTypeID: 23 }];
+        rows = [[String(nextBatchCounter)]];
+      } else if (/INSERT INTO order_items/i.test(q)) {
+        nextBatchCounter += 1;
+      } else if (/SELECT line_total, gst_rate FROM order_items/i.test(q)) {
+        fields = [{ name: "line_total", dataTypeID: 1700 }, { name: "gst_rate", dataTypeID: 1700 }];
+        rows = [["320", "5"]];
+      } else if (/SELECT id, name, city, phone, slug FROM restaurants/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "name", dataTypeID: 25 },
+          { name: "city", dataTypeID: 25 }, { name: "phone", dataTypeID: 25 }, { name: "slug", dataTypeID: 25 }
+        ];
+        rows = [["1", "Sree Akshaya Inn", "Ramachandrapuram", "9876543210", "sree-akshaya-inn"]];
+      } else if (/FROM orders o[\s\S]*LEFT JOIN bills b/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "order_number", dataTypeID: 25 }, { name: "tracking_token", dataTypeID: 25 },
+          { name: "status", dataTypeID: 25 }, { name: "review_status", dataTypeID: 25 }, { name: "payment_status", dataTypeID: 25 },
+          { name: "customer_name", dataTypeID: 25 }, { name: "customer_phone", dataTypeID: 25 }, { name: "grand_total", dataTypeID: 1700 },
+          { name: "created_at", dataTypeID: 25 }, { name: "completed_at", dataTypeID: 25 },
+          { name: "table_code", dataTypeID: 25 }, { name: "bill_number", dataTypeID: 25 }, { name: "items_summary", dataTypeID: 25 }
+        ];
+        rows = [["55", "ORD-0055", "trk_55", "open", "approved", "unpaid", "Ramesh", "9876543210", "672.00", "2026-12-26T12:00:00Z", null, "AC-01", null, "Chicken Dum Biryani ×1, Butter Naan ×2"]];
+      } else if (/FROM orders o[\s\S]*WHERE o\./i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "table_id", dataTypeID: 23 },
+          { name: "order_number", dataTypeID: 25 }, { name: "tracking_token", dataTypeID: 25 },
+          { name: "customer_name", dataTypeID: 25 }, { name: "customer_phone", dataTypeID: 25 },
+          { name: "status", dataTypeID: 25 }, { name: "review_status", dataTypeID: 25 }, { name: "payment_status", dataTypeID: 25 },
+          { name: "subtotal", dataTypeID: 1700 }, { name: "tax_amount", dataTypeID: 1700 }, { name: "grand_total", dataTypeID: 1700 },
+          { name: "rejection_reason", dataTypeID: 25 }, { name: "created_at", dataTypeID: 25 }, { name: "completed_at", dataTypeID: 25 },
+          { name: "table_code", dataTypeID: 25 }, { name: "floor_name", dataTypeID: 25 }
+        ];
+        rows = [["55", "1", "5", "ORD-0055", "trk_55", "Ramesh", "9876543210", "open", "approved", "unpaid", "640", "32", "672", null, "2026-12-26T12:00:00Z", null, "AC-01", "AC Family Hall"]];
+      } else if (/FROM order_items[\s\S]*WHERE order_id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "item_name", dataTypeID: 25 }, { name: "food_type", dataTypeID: 25 },
+          { name: "variant", dataTypeID: 25 }, { name: "quantity", dataTypeID: 23 }, { name: "unit_price", dataTypeID: 1700 },
+          { name: "line_total", dataTypeID: 1700 }, { name: "notes", dataTypeID: 25 }, { name: "review_state", dataTypeID: 25 },
+          { name: "sent_to_kot", dataTypeID: 16 }, { name: "kot_id", dataTypeID: 23 },
+          { name: "batch_no", dataTypeID: 23 }, { name: "created_at", dataTypeID: 25 }
+        ];
+        rows = [
+          ["1", "Chicken Dum Biryani", "non_veg", "Regular", "1", "320", "320", null, "approved", "t", "7", "1", "2026-12-26T12:00:00Z"],
+          ["2", "Butter Naan", "veg", "Regular", "2", "60", "120", null, "pending", "f", null, "2", "2026-12-26T12:05:00Z"]
+        ];
+      } else if (/FROM kot_tickets[\s\S]*WHERE order_id =/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "kot_number", dataTypeID: 25 }, { name: "round_no", dataTypeID: 23 },
+          { name: "status", dataTypeID: 25 }, { name: "notes", dataTypeID: 25 },
+          { name: "created_at", dataTypeID: 25 }, { name: "started_at", dataTypeID: 25 },
+          { name: "ready_at", dataTypeID: 25 }, { name: "served_at", dataTypeID: 25 }
+        ];
+        rows = [["7", "KOT-0010", "1", "preparing", null, "2026-12-26T12:01:00Z", "2026-12-26T12:01:30Z", null, null]];
+      } else if (/FROM loyalty_cards lc[\s\S]*JOIN customers c/i.test(q)) {
+        fields = [
+          { name: "id", dataTypeID: 23 }, { name: "restaurant_id", dataTypeID: 23 }, { name: "customer_id", dataTypeID: 23 },
+          { name: "card_code", dataTypeID: 25 }, { name: "card_token", dataTypeID: 25 },
+          { name: "stamps_count", dataTypeID: 23 }, { name: "lifetime_stamps", dataTypeID: 23 },
+          { name: "rewards_available", dataTypeID: 23 }, { name: "rewards_redeemed", dataTypeID: 23 },
+          { name: "referral_code", dataTypeID: 25 }, { name: "review_submitted", dataTypeID: 16 },
+          { name: "customer_name", dataTypeID: 25 }, { name: "customer_phone", dataTypeID: 25 },
+          { name: "restaurant_name", dataTypeID: 25 }, { name: "city", dataTypeID: 25 },
+          { name: "address", dataTypeID: 25 }, { name: "restaurant_phone", dataTypeID: 25 }, { name: "slug", dataTypeID: 25 }
+        ];
+        rows = [["10", "1", "50", loyaltyCardState.card_code, loyaltyCardState.card_token, "4", "10", "1", "1", "BIR-REF99", "t", "Ramesh", "9876543210", "Sree Akshaya Inn", "Ramachandrapuram", "Main Road", "9876543210", "sree-akshaya-inn"]];
+      }
+      return { ok: true, status: 200, json: async () => ({ fields, rows }) };
+    };
+
+    // A) Ordering without mandatory phone MUST reject with requires_guest_login
+    const badOrderRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=public-qr-order", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ table_id: 5, qr_token: "valid_qr_tok", customer_name: "Ramesh", items: [{ menu_item_id: 101, quantity: 1 }] })
+      }),
+      env: {}
+    });
+    assert.strictEqual(badOrderRes.status, 400);
+    const badOrderData = await badOrderRes.json();
+    assert.strictEqual(badOrderData.requires_guest_login, true);
+
+    // B) Ordering WITH mandatory Name & Phone succeeds & returns loyalty_card
+    const goodOrderRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=public-qr-order", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          table_id: 5, qr_token: "valid_qr_tok",
+          customer_name: "Ramesh", customer_phone: "9876543210",
+          items: [{ menu_item_id: 101, quantity: 1 }]
+        })
+      }),
+      env: {}
+    });
+    assert.strictEqual(goodOrderRes.status, 200);
+    const goodOrderData = await goodOrderRes.json();
+    assert.strictEqual(goodOrderData.success, true);
+    assert(goodOrderData.loyalty_card && goodOrderData.loyalty_card.card_code === loyaltyCardState.card_code);
+
+    // C) Re-logging in after sign-out via Name + Phone restores active order with multi-round progress + history
+    const guestLoginRes = await handleCloudflareRequest(ordersRouteHandler, {
+      request: new Request("https://ipos.pages.dev/api/orders?action=public-guest-login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          restaurant_id: 1, table_id: 5, qr_token: "valid_qr_tok",
+          customer_name: "Ramesh", customer_phone: "9876543210"
+        })
+      }),
+      env: {}
+    });
+    assert.strictEqual(guestLoginRes.status, 200);
+    const loginData = await guestLoginRes.json();
+    assert.strictEqual(loginData.active_order.rounds.length, 2, "Must group KOT round #1 (cooking) and unapproved round #2 separately");
+    assert.strictEqual(loginData.active_order.rounds[0].stage_step, 3);
+    assert.strictEqual(loginData.active_order.rounds[1].stage_step, 1);
+    assert(Array.isArray(loginData.table_history) && loginData.table_history.length >= 1, "Must include table_history");
+
+    // D) Loyalty card & Apple/Samsung Wallet capabilities
+    const cardRes = await handleCloudflareRequest(posHandler, {
+      request: new Request(`https://ipos.pages.dev/api/pos?action=public-loyalty-card&c=${loyaltyCardState.card_code}&t=${loyaltyCardState.card_token}`),
+      env: {}
+    });
+    assert.strictEqual(cardRes.status, 200);
+    const cardData = await cardRes.json();
+    assert.strictEqual(cardData.wallet_capabilities.samsung_wallet_ready, true);
+    assert(cardData.wallet_capabilities.samsung_wallet_save_url.startsWith("https://a.swallet.link/atw/v1/SWC_TEST_01#cdata="));
+    assert(cardData.wallet_capabilities.apple_pass_spec_url.includes("public-loyalty-apple-pass"));
+
+    const applePassRes = await handleCloudflareRequest(posHandler, {
+      request: new Request(`https://ipos.pages.dev${cardData.wallet_capabilities.apple_pass_spec_url}`),
+      env: {}
+    });
+    assert.strictEqual(applePassRes.status, 200);
+    const applePassData = await applePassRes.json();
+    assert.strictEqual(applePassData.pass_json.storeCard.headerFields[0].value, "4 / 6");
+    assert(Array.isArray(applePassData.pass_json.locations) && applePassData.pass_json.locations.length === 1);
+    console.log("   OK (Mandatory phone order gate, guest re-login, multi-round tracker + history, Apple & Samsung Wallet passes verified)");
+    } finally {
+      for (const [k, v] of Object.entries(prevSamsungEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   } finally {
     globalThis.fetch = origFetch;
     for (const [k, v] of Object.entries(savedEnv)) {

@@ -15,6 +15,8 @@ const staticFiles = [
   "qr-menu.js",
   "card.html",
   "card.js",
+  "track.html",
+  "track.js",
   "robots.txt",
   "sitemap.xml",
   "site.webmanifest",

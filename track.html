@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Live Order Tracking & Table History — iPOS</title>
+  <meta name="theme-color" content="#991b1b">
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="manifest" href="/site.webmanifest">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root, [data-theme="light"] {
+      --bg: #fffbf5;
+      --surface: rgba(255, 255, 255, 0.94);
+      --card: #ffffff;
+      --border: rgba(127, 29, 29, 0.14);
+      --text1: #1f140e;
+      --text2: #4a3b32;
+      --text3: #7c695b;
+      --crimson: #991b1b;
+      --gold: #d97706;
+      --success: #059669;
+      --info: #2563eb;
+      --danger: #dc2626;
+      --nav-bg: rgba(255, 255, 255, 0.96);
+      --step-off: #e7dfd5;
+      --shadow: 0 8px 24px rgba(127, 29, 29, 0.08);
+    }
+    [data-theme="dark"] {
+      --bg: #0b0f19;
+      --surface: rgba(17, 24, 39, 0.94);
+      --card: #161f30;
+      --border: rgba(255, 255, 255, 0.11);
+      --text1: #f8fafc;
+      --text2: #cbd5e1;
+      --text3: #94a3b8;
+      --crimson: #ef4444;
+      --gold: #f59e0b;
+      --success: #10b981;
+      --info: #60a5fa;
+      --danger: #f87171;
+      --nav-bg: rgba(15, 23, 42, 0.96);
+      --step-off: #273248;
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text1);
+      min-height: 100vh;
+      padding-bottom: calc(82px + env(safe-area-inset-bottom));
+      transition: background-color 0.25s ease, color 0.25s ease;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.28); }
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 40;
+      background: var(--surface); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+    }
+    .topbar-inner {
+      max-width: 720px; margin: 0 auto;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .brand h1 { font-family: 'Outfit', sans-serif; font-size: 16.5px; font-weight: 800; line-height: 1.15; }
+    .brand p { font-size: 11.5px; color: var(--text3); margin-top: 2px; }
+    .top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pill-btn {
+      padding: 6px 10px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text1); font-size: 12px; font-weight: 700;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .wrap {
+      max-width: 720px; margin: 0 auto; padding: 14px 12px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 15px; box-shadow: var(--shadow);
+      animation: fadeUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .hero-card {
+      background: linear-gradient(135deg, rgba(153, 27, 27, 0.1), rgba(245, 158, 11, 0.12));
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    .hero-card.settled {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(16, 185, 129, 0.04));
+      border-color: rgba(16, 185, 129, 0.38);
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800;
+    }
+    .badge.live { background: rgba(245, 158, 11, 0.18); color: var(--gold); }
+    .badge.done { background: rgba(16, 185, 129, 0.18); color: var(--success); }
+    .badge.muted { background: var(--step-off); color: var(--text2); }
+    .live-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--success);
+      animation: pulseDot 1.4s ease infinite;
+    }
+    .round-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+      padding: 14px; box-shadow: var(--shadow);
+      animation: fadeUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .round-head {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .round-title { font-family: 'Outfit', sans-serif; font-size: 15px; font-weight: 800; }
+    .round-time { font-size: 11.5px; color: var(--text3); margin-top: 2px; }
+    .steps-track {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+      margin: 10px 0 12px;
+    }
+    .step-cell { text-align: center; }
+    .step-bar {
+      height: 5px; border-radius: 999px; background: var(--step-off);
+      margin-bottom: 5px; transition: background-color 0.25s ease;
+    }
+    .step-cell.active .step-bar { background: var(--gold); }
+    .step-cell.done .step-bar { background: var(--success); }
+    .step-lbl { font-size: 10px; color: var(--text3); font-weight: 600; line-height: 1.15; }
+    .step-cell.active .step-lbl { color: var(--gold); font-weight: 800; }
+    .step-cell.done .step-lbl { color: var(--success); font-weight: 700; }
+    .item-line {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 6px 0; border-top: 1px dashed var(--border); font-size: 13px;
+    }
+    .hist-item {
+      border: 1px solid var(--border); border-radius: 13px; padding: 11px 12px;
+      background: var(--bg); margin-top: 9px; cursor: pointer; transition: border-color 0.2s ease;
+    }
+    .hist-item:hover, .hist-item.selected { border-color: var(--gold); }
+    .inp {
+      width: 100%; padding: 11px 12px; border-radius: 11px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text1); font-size: 14px; margin-top: 8px;
+    }
+    .cta-btn {
+      width: 100%; padding: 11px 14px; border-radius: 12px; border: none;
+      background: linear-gradient(135deg, #b91c1c, #991b1b); color: #fff;
+      font-weight: 800; font-size: 14px; cursor: pointer; margin-top: 10px;
+      text-decoration: none; display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+    }
+    .cta-btn.gold { background: linear-gradient(135deg, #d97706, #f59e0b); color: #111827; }
+    .cta-btn.sec { background: transparent; border: 1px solid var(--border); color: var(--text1); }
+
+    /* Zomato-style bottom navigation bar */
+    .bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+      background: var(--nav-bg); backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+      padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    }
+    .bnav-item {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 2px; padding: 6px 4px; border-radius: 11px; border: none; background: transparent;
+      color: var(--text3); font-size: 11px; font-weight: 700; text-decoration: none; cursor: pointer;
+    }
+    .bnav-item .bicon { font-size: 18px; line-height: 1; }
+    .bnav-item.active { color: var(--crimson); background: rgba(153, 27, 27, 0.08); }
+    @media (max-width: 360px) {
+      .step-lbl { font-size: 9px; }
+      .round-card, .card { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1 id="trackRestName">Order Status &amp; History</h1>
+        <p id="trackSub">Live Kitchen &amp; Table Tracker</p>
+      </div>
+      <div class="top-actions">
+        <button type="button" id="trackRefreshBtn" class="pill-btn">🔄 Refresh</button>
+        <button type="button" id="trackThemeBtn" class="pill-btn">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="trackRoot" class="wrap">
+    <div class="card" style="text-align:center;padding:28px;">Loading live order tracker...</div>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Customer App Navigation">
+    <a href="/menu.html" id="navMenuLink" class="bnav-item">
+      <span class="bicon">🍲</span><span>Menu</span>
+    </a>
+    <a href="/track.html" id="navTrackLink" class="bnav-item active">
+      <span class="bicon">📦</span><span>Track</span>
+    </a>
+    <a href="/card.html" id="navRewardsLink" class="bnav-item">
+      <span class="bicon">🎁</span><span>Rewards</span>
+    </a>
+    <button type="button" id="navAccountBtn" class="bnav-item">
+      <span class="bicon">👤</span><span id="navAccountLbl">Account</span>
+    </button>
+  </nav>
+
+  <script src="/track.js?v=20261226_v1"></script>
+</body>
+</html>

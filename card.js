@@ -125,7 +125,7 @@
 
       <div class="panel">
         <h3>📱 Get Your Loyalty Wallet Card</h3>
-        <p>Enter your name &amp; mobile number to activate your pass (works in Apple Wallet / Google Wallet &amp; phone home screen — zero SMS spam).</p>
+        <p>Enter your name &amp; mobile number to activate your pass — save to <strong>Apple Wallet</strong>, <strong>Google Wallet</strong>, or <strong>Samsung Wallet</strong> (zero SMS spam).</p>
         <form id="joinForm">
           <input type="text" id="joinName" class="inp" required placeholder="Your Full Name *">
           <input type="tel" id="joinPhone" class="inp" required placeholder="10-Digit Mobile Number *">
@@ -210,18 +210,21 @@
       </div>
 
       <div class="panel">
-        <h3>📲 Save to Apple Wallet / Google Wallet</h3>
-        <p>Keep this card on your phone so visit reminders and nearby restaurant alerts appear right on your lock screen — zero app or SMS needed.</p>
+        <h3>📲 Save to Apple, Google or Samsung Wallet</h3>
+        <p>Keep this card in your phone wallet so visit reminders and nearby restaurant alerts appear right on your lock screen — zero app or SMS needed.</p>
         <div class="wallet-btns">
-          <button type="button" id="appleWalletBtn" class="w-btn">🍎 Add to Apple Wallet / iPhone</button>
+          <button type="button" id="appleWalletBtn" class="w-btn apple">🍎 Apple Wallet</button>
           ${caps?.google_wallet_save_url
-            ? `<a href="${esc(caps.google_wallet_save_url)}" target="_blank" class="w-btn google">🤖 Save to Google Wallet</a>`
-            : `<button type="button" id="googleWalletBtn" class="w-btn google">🤖 Save to Google / Android</button>`}
+            ? `<a href="${esc(caps.google_wallet_save_url)}" target="_blank" id="googleWalletLink" class="w-btn google">🤖 Google Wallet</a>`
+            : `<button type="button" id="googleWalletBtn" class="w-btn google">🤖 Google Wallet</button>`}
+          ${caps?.samsung_wallet_save_url
+            ? `<a href="${esc(caps.samsung_wallet_save_url)}" target="_blank" id="samsungWalletLink" class="w-btn samsung">🌌 Samsung Wallet</a>`
+            : `<button type="button" id="samsungWalletBtn" class="w-btn samsung">🌌 Samsung Wallet</button>`}
         </div>
         <button type="button" id="enableLockAlertsBtn" class="cta-btn sec">
           ${c.push_enabled ? "🔔 Lock-Screen & Pass-By Alerts Active (Test Check)" : "🔔 Enable Lock-Screen Visit & Nearby Alerts"}
         </button>
-        <div id="walletFeedback" style="font-size:12.5px;color:var(--text3);margin-top:8px;"></div>
+        <div id="walletFeedback" style="font-size:12.5px;color:var(--text3);margin-top:8px;line-height:1.45;"></div>
       </div>
 
       <div class="panel">
@@ -269,19 +272,26 @@
     }
 
     document.getElementById("appleWalletBtn")?.addEventListener("click", async () => {
-      await savePlatformPref("apple_pass");
+      await savePlatformPref("apple_wallet");
       const fb = document.getElementById("walletFeedback");
+      const specUrl = caps?.apple_pass_spec_url ? `${caps.apple_pass_spec_url}&download=1` : null;
       if (caps?.apple_pkpass_ready) {
-        fb.innerHTML = "✅ Apple Wallet Pass ready. Tap Share → Add to Home Screen or Wallet Pass.";
+        fb.innerHTML = `✅ Apple Wallet Pass ready! ${specUrl ? `<a href="${esc(specUrl)}" style="color:var(--gold);font-weight:700;">Download Pass Descriptor</a> · ` : ""}Tap Share → Add to Home Screen or Apple Wallet.`;
       } else {
-        fb.innerHTML = "🍎 <strong>On iPhone Safari:</strong> Tap the <strong>Share (⬆️)</strong> icon at bottom and choose <strong>Add to Home Screen</strong> to keep this Royal Biryani Pass one tap away!";
+        fb.innerHTML = `🍎 <strong>iPhone Apple Wallet / Home Screen Pass:</strong> Tap Safari <strong>Share (⬆️)</strong> → <strong>Add to Home Screen</strong> to pin your pass &amp; alerts.${specUrl ? ` (<a href="${esc(specUrl)}" target="_blank" style="color:var(--gold);font-weight:700;">View pass.json</a>)` : ""}`;
       }
     });
 
     document.getElementById("googleWalletBtn")?.addEventListener("click", async () => {
-      await savePlatformPref("google_android_pass");
+      await savePlatformPref("google_wallet");
       const fb = document.getElementById("walletFeedback");
-      fb.innerHTML = "🤖 <strong>On Android Chrome:</strong> Tap browser menu (⋮) → <strong>Add to Home screen / Install Pass</strong> and tap <strong>Enable Lock-Screen Alerts</strong> below!";
+      fb.innerHTML = "🤖 <strong>Google Wallet / Android Pass:</strong> Tap browser menu (⋮) → <strong>Add to Home screen / Install Pass</strong> and enable <strong>Lock-Screen Alerts</strong> below!";
+    });
+
+    document.getElementById("samsungWalletBtn")?.addEventListener("click", async () => {
+      await savePlatformPref("samsung_wallet");
+      const fb = document.getElementById("walletFeedback");
+      fb.innerHTML = "🌌 <strong>Samsung Wallet / Galaxy Pass:</strong> Save this Loyalty Pass link in <strong>Samsung Wallet → Memberships / Quick Access</strong> or tap browser menu → <strong>Add page to Home screen</strong>, and tap <strong>Enable Lock-Screen Alerts</strong> below!";
     });
 
     document.getElementById("enableLockAlertsBtn")?.addEventListener("click", async () => {
