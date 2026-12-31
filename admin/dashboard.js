@@ -964,14 +964,18 @@ function initSessionTimeout() {
   }, 4000);
 }
 
-async function logout(isAuto = false) {
-  await fetch(`${API_BASE}/auth?action=logout`, { method: "POST", credentials: "same-origin", headers: authHeaders() }).catch(() => {});
+function clearLocalAuthSession() {
   localStorage.removeItem("ipos_token");
   localStorage.removeItem("ipos_user");
   localStorage.removeItem("ipos_current_route");
   localStorage.removeItem("ipos_session_expires_at");
+}
+
+async function logout(isAuto = false) {
+  await fetch(`${API_BASE}/auth?action=logout`, { method: "POST", credentials: "same-origin", headers: authHeaders() }).catch(() => {});
+  clearLocalAuthSession();
   if (!isAuto) sessionStorage.removeItem("ipos_session_expired");
-  window.location.replace("/admin");
+  window.location.replace("/admin/");
 }
 window.logout = logout;
 
@@ -1036,11 +1040,33 @@ function loadModules() {
 })();
 
 async function initDashboard() {
-  if (!getToken()) { window.location.replace("/admin"); return; }
+  if (!getToken()) { window.location.replace("/admin/"); return; }
   try {
     const res = await fetch(`${API_BASE}/auth/me`, { credentials: "same-origin", headers: authHeaders() });
-    const data = await res.json();
-    if (!res.ok || !data.success) { window.location.replace("/admin"); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      if (res.status >= 500) {
+        const area = document.getElementById("contentArea");
+        if (area) {
+          area.innerHTML = `<div class="card" style="max-width:460px;margin:48px auto;padding:24px;text-align:center;">
+            <h3>Unable to reach server (HTTP ${res.status})</h3>
+            <p style="color:var(--text3);margin:8px 0 16px;">${esc(data.error || "Please try again in a moment.")}</p>
+            <div style="display:flex;gap:10px;justify-content:center;">
+              <button type="button" class="btn btn-primary" onclick="location.reload()">Retry</button>
+              <button type="button" class="btn btn-secondary" id="dashResetLoginBtn">Back to Sign In</button>
+            </div>
+          </div>`;
+          document.getElementById("dashResetLoginBtn")?.addEventListener("click", () => {
+            clearLocalAuthSession();
+            window.location.replace("/admin/");
+          });
+        }
+        return;
+      }
+      clearLocalAuthSession();
+      window.location.replace("/admin/");
+      return;
+    }
 
     window.currentUser = currentUser = data.user;
     window.currentMenus = currentMenus = data.menus || [];
@@ -1071,7 +1097,8 @@ async function initDashboard() {
     pollLiveSignals();
     setInterval(pollLiveSignals, 8000);
   } catch (err) {
-    window.location.replace("/admin");
+    clearLocalAuthSession();
+    window.location.replace("/admin/");
   }
 }
 

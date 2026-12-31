@@ -94,15 +94,12 @@ const DEFAULT_ROLE_MENU_MAP = {
 };
 
 let syncedVersion = null;
-let inFlightSync = null;
 
 async function ensureMenuCatalogSynced(sql, options = {}) {
   const { force = false } = options;
   if (!force && syncedVersion === CATALOG_VERSION) return;
-  if (!force && inFlightSync) return inFlightSync;
 
-  const runSync = async () => {
-    try {
+  try {
       const [existingCats, existingMenus] = await Promise.all([
         sql`SELECT id, category_key, category_label, icon, sort_order FROM menu_categories`,
         sql`SELECT menu_key, menu_label, icon, category_id, sort_order FROM menus`
@@ -212,13 +209,9 @@ async function ensureMenuCatalogSynced(sql, options = {}) {
       `.catch(() => {});
 
       syncedVersion = CATALOG_VERSION;
-    } finally {
-      inFlightSync = null;
+    } catch (err) {
+      throw err;
     }
-  };
-
-  inFlightSync = runSync();
-  return inFlightSync;
 }
 
 async function seedDefaultRoleMenusForRestaurant(sql, restaurantId) {

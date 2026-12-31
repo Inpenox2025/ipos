@@ -19,7 +19,6 @@ const {
 
 const SECURITY_ONLY_MENU_KEYS = ["sa_login_logs", "sa_server_monitor", "sa_audit_logs"];
 let securitySchemaEnsured = false;
-let securitySchemaPromise = null;
 
 function hasLiveDbEnv() {
   return Boolean(
@@ -106,109 +105,108 @@ function verifySecurityPageToken(req, expectedUserId) {
 }
 
 async function ensureSecurityMonitorSchema(sql) {
-  if (securitySchemaEnsured) return;
-  if (securitySchemaPromise) return securitySchemaPromise;
-
-  securitySchemaPromise = (async () => {
-    try {
-      await sql`
-        CREATE TABLE IF NOT EXISTS security_settings (
-          id INT PRIMARY KEY DEFAULT 1,
-          login_protection_enabled BOOLEAN DEFAULT true,
-          max_wrong_attempts INT DEFAULT 5,
-          lockout_scope VARCHAR(30) DEFAULT 'ip_only',
-          auto_unlock_minutes INT DEFAULT 15,
-          updated_by INT,
-          updated_at TIMESTAMP DEFAULT NOW()
-        )
-      `;
-      await sql`
-        INSERT INTO security_settings (id, login_protection_enabled, max_wrong_attempts, lockout_scope, auto_unlock_minutes)
-        VALUES (1, true, 5, 'ip_only', 15)
-        ON CONFLICT (id) DO NOTHING
-      `;
-      await sql`
-        CREATE TABLE IF NOT EXISTS login_audit_logs (
-          id SERIAL PRIMARY KEY,
-          user_id INT,
-          username_attempted VARCHAR(255) NOT NULL,
-          restaurant_id INT,
-          role VARCHAR(50),
-          event_type VARCHAR(40) NOT NULL,
-          ip_address VARCHAR(80),
-          user_agent VARCHAR(350),
-          device_summary VARCHAR(120),
-          failure_reason VARCHAR(255),
-          created_at TIMESTAMP DEFAULT NOW()
-        )
-      `;
-      await sql`
-        CREATE TABLE IF NOT EXISTS ip_login_blocks (
-          id SERIAL PRIMARY KEY,
-          block_key VARCHAR(320) UNIQUE NOT NULL,
-          ip_address VARCHAR(80) NOT NULL,
-          username_key VARCHAR(255) DEFAULT '__any__',
-          failed_attempts INT DEFAULT 0,
-          is_blocked BOOLEAN DEFAULT false,
-          block_reason VARCHAR(255),
-          last_username VARCHAR(255),
-          blocked_at TIMESTAMP,
-          blocked_until TIMESTAMP,
-          unblocked_at TIMESTAMP,
-          unblocked_by INT,
-          last_attempt_at TIMESTAMP DEFAULT NOW(),
-          created_at TIMESTAMP DEFAULT NOW()
-        )
-      `;
-      await sql`
-        CREATE TABLE IF NOT EXISTS server_request_metrics (
-          id SERIAL PRIMARY KEY,
-          endpoint VARCHAR(80) NOT NULL,
-          action VARCHAR(80),
-          method VARCHAR(12) NOT NULL,
-          status_code INT NOT NULL,
-          duration_ms INT DEFAULT 0,
-          db_ms INT DEFAULT 0,
-          query_count INT DEFAULT 0,
-          response_bytes INT DEFAULT 0,
-          ip_address VARCHAR(80),
-          user_id INT,
-          username VARCHAR(120),
-          user_role VARCHAR(40),
-          error_message VARCHAR(255),
-          created_at TIMESTAMP DEFAULT NOW()
-        )
-      `;
-      const indexes = [
-        "CREATE INDEX IF NOT EXISTS idx_login_audit_created ON login_audit_logs(created_at DESC)",
-        "CREATE INDEX IF NOT EXISTS idx_ip_blocks_active ON ip_login_blocks(is_blocked, ip_address)",
-        "CREATE INDEX IF NOT EXISTS idx_srv_metrics_created ON server_request_metrics(created_at DESC)"
-      ];
-      await Promise.all(indexes.map((idx) => Promise.resolve().then(() => sql.unsafe(idx)).catch(() => {})));
-      securitySchemaEnsured = true;
-    } catch (err) {
-      console.warn("ensureSecurityMonitorSchema warning:", err.message);
-    } finally {
-      securitySchemaPromise = null;
-    }
-  })();
-
-  return securitySchemaPromise;
+  if (securitySchemaEnsured || !sql) return;
+  try {
+    await sql`
+      CREATE TABLE IF NOT EXISTS security_settings (
+        id INT PRIMARY KEY DEFAULT 1,
+        login_protection_enabled BOOLEAN DEFAULT true,
+        max_wrong_attempts INT DEFAULT 5,
+        lockout_scope VARCHAR(30) DEFAULT 'ip_only',
+        auto_unlock_minutes INT DEFAULT 15,
+        updated_by INT,
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      INSERT INTO security_settings (id, login_protection_enabled, max_wrong_attempts, lockout_scope, auto_unlock_minutes)
+      VALUES (1, true, 5, 'ip_only', 15)
+      ON CONFLICT (id) DO NOTHING
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS login_audit_logs (
+        id SERIAL PRIMARY KEY,
+        user_id INT,
+        username_attempted VARCHAR(255) NOT NULL,
+        restaurant_id INT,
+        role VARCHAR(50),
+        event_type VARCHAR(40) NOT NULL,
+        ip_address VARCHAR(80),
+        user_agent VARCHAR(350),
+        device_summary VARCHAR(120),
+        failure_reason VARCHAR(255),
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS ip_login_blocks (
+        id SERIAL PRIMARY KEY,
+        block_key VARCHAR(320) UNIQUE NOT NULL,
+        ip_address VARCHAR(80) NOT NULL,
+        username_key VARCHAR(255) DEFAULT '__any__',
+        failed_attempts INT DEFAULT 0,
+        is_blocked BOOLEAN DEFAULT false,
+        block_reason VARCHAR(255),
+        last_username VARCHAR(255),
+        blocked_at TIMESTAMP,
+        blocked_until TIMESTAMP,
+        unblocked_at TIMESTAMP,
+        unblocked_by INT,
+        last_attempt_at TIMESTAMP DEFAULT NOW(),
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`
+      CREATE TABLE IF NOT EXISTS server_request_metrics (
+        id SERIAL PRIMARY KEY,
+        endpoint VARCHAR(80) NOT NULL,
+        action VARCHAR(80),
+        method VARCHAR(12) NOT NULL,
+        status_code INT NOT NULL,
+        duration_ms INT DEFAULT 0,
+        db_ms INT DEFAULT 0,
+        query_count INT DEFAULT 0,
+        response_bytes INT DEFAULT 0,
+        ip_address VARCHAR(80),
+        user_id INT,
+        username VARCHAR(120),
+        user_role VARCHAR(40),
+        error_message VARCHAR(255),
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    const indexes = [
+      "CREATE INDEX IF NOT EXISTS idx_login_audit_created ON login_audit_logs(created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_ip_blocks_active ON ip_login_blocks(is_blocked, ip_address)",
+      "CREATE INDEX IF NOT EXISTS idx_srv_metrics_created ON server_request_metrics(created_at DESC)"
+    ];
+    await Promise.all(indexes.map((idx) => Promise.resolve().then(() => sql.unsafe(idx)).catch(() => {})));
+    securitySchemaEnsured = true;
+  } catch (err) {
+    console.warn("ensureSecurityMonitorSchema warning:", err.message);
+  }
 }
 
 async function getSecurityPolicy(sql) {
-  await ensureSecurityMonitorSchema(sql);
+  const mapRow = (row) => ({
+    login_protection_enabled: row.login_protection_enabled !== false,
+    max_wrong_attempts: Math.max(2, parseInt(row.max_wrong_attempts, 10) || 5),
+    lockout_scope: row.lockout_scope === "ip_and_user" ? "ip_and_user" : "ip_only",
+    auto_unlock_minutes: Math.max(0, parseInt(row.auto_unlock_minutes, 10) || 0)
+  });
   try {
     const rows = await sql`SELECT * FROM security_settings WHERE id = 1 LIMIT 1`;
-    if (rows.length > 0) {
-      return {
-        login_protection_enabled: rows[0].login_protection_enabled !== false,
-        max_wrong_attempts: Math.max(2, parseInt(rows[0].max_wrong_attempts, 10) || 5),
-        lockout_scope: rows[0].lockout_scope === "ip_and_user" ? "ip_and_user" : "ip_only",
-        auto_unlock_minutes: Math.max(0, parseInt(rows[0].auto_unlock_minutes, 10) || 0)
-      };
-    }
-  } catch (_) {}
+    if (rows.length > 0) return mapRow(rows[0]);
+    await ensureSecurityMonitorSchema(sql);
+    const retryRows = await sql`SELECT * FROM security_settings WHERE id = 1 LIMIT 1`;
+    if (retryRows.length > 0) return mapRow(retryRows[0]);
+  } catch (err) {
+    try {
+      await ensureSecurityMonitorSchema(sql);
+      const retryRows = await sql`SELECT * FROM security_settings WHERE id = 1 LIMIT 1`;
+      if (retryRows.length > 0) return mapRow(retryRows[0]);
+    } catch (_) {}
+  }
   return { login_protection_enabled: true, max_wrong_attempts: 5, lockout_scope: "ip_only", auto_unlock_minutes: 15 };
 }
 
@@ -241,25 +239,30 @@ async function checkLoginBlocked(sql, ip, identifier) {
 }
 
 async function logLoginAudit(sql, entry) {
-  await ensureSecurityMonitorSchema(sql);
+  const writeAudit = () => sql`
+    INSERT INTO login_audit_logs (
+      user_id, username_attempted, restaurant_id, role, event_type,
+      ip_address, user_agent, device_summary, failure_reason
+    ) VALUES (
+      ${entry.userId || null},
+      ${String(entry.usernameAttempted || "unknown").slice(0, 250)},
+      ${entry.restaurantId || null},
+      ${entry.role ? String(entry.role).slice(0, 50) : null},
+      ${String(entry.eventType || "info").slice(0, 40)},
+      ${String(entry.ip || "unknown").slice(0, 75)},
+      ${entry.ua ? String(entry.ua).slice(0, 340) : null},
+      ${parseUserAgentSummary(entry.ua)},
+      ${entry.reason ? String(entry.reason).slice(0, 250) : null}
+    )
+  `;
   try {
-    await sql`
-      INSERT INTO login_audit_logs (
-        user_id, username_attempted, restaurant_id, role, event_type,
-        ip_address, user_agent, device_summary, failure_reason
-      ) VALUES (
-        ${entry.userId || null},
-        ${String(entry.usernameAttempted || "unknown").slice(0, 250)},
-        ${entry.restaurantId || null},
-        ${entry.role ? String(entry.role).slice(0, 50) : null},
-        ${String(entry.eventType || "info").slice(0, 40)},
-        ${String(entry.ip || "unknown").slice(0, 75)},
-        ${entry.ua ? String(entry.ua).slice(0, 340) : null},
-        ${parseUserAgentSummary(entry.ua)},
-        ${entry.reason ? String(entry.reason).slice(0, 250) : null}
-      )
-    `;
-  } catch (_) {}
+    await writeAudit();
+  } catch (_) {
+    try {
+      await ensureSecurityMonitorSchema(sql);
+      await writeAudit();
+    } catch (_) {}
+  }
 }
 
 async function recordLoginFailure(sql, { ip, identifier, userId = null, restaurantId = null, role = null, reason = "Invalid credentials", ua = "" }) {
@@ -420,9 +423,14 @@ function withRequestMonitor(serviceName, handler) {
         flushed = true;
         try {
           if (!req || req.method === "OPTIONS" || !hasLiveDbEnv()) return;
+          const scheduleBg = (p) => {
+            const safeP = Promise.resolve(p).catch(() => {});
+            if (typeof req.waitUntil === "function") req.waitUntil(safeP);
+          };
+
           const baseSql = getBaseSQL();
           if (store.audit && store.audit.shouldAudit && store.audit.mutations.length > 0 && trackedStatus < 400) {
-            flushRequestAuditLog(baseSql, store).catch(() => {});
+            scheduleBg(flushRequestAuditLog(baseSql, store));
           }
           if (process.env.DISABLE_REQUEST_METRICS === "1") return;
           const actionVal = String(req.query?.action || req.body?.action || "").trim().slice(0, 75);
@@ -437,20 +445,28 @@ function withRequestMonitor(serviceName, handler) {
           const method = String(req.method || "GET").slice(0, 12);
 
           const sql = getSQL();
-          Promise.resolve(ensureSecurityMonitorSchema(sql))
-            .then(() => sql`
-              INSERT INTO server_request_metrics (
-                endpoint, action, method, status_code, duration_ms, db_ms,
-                query_count, response_bytes, ip_address, user_id, username, user_role, error_message
-              ) VALUES (
-                ${endpoint}, ${actionVal || null}, ${method}, ${trackedStatus}, ${durationMs}, ${dbMs},
-                ${queryCount}, ${bytes}, ${ip}, ${user?.id || null},
-                ${user?.username ? String(user.username).slice(0, 110) : null},
-                ${user?.role ? String(user.role).slice(0, 35) : null},
-                ${errorMsg ? String(errorMsg).slice(0, 240) : null}
-              )
-            `)
-            .catch(() => {});
+          const insertMetric = () => sql`
+            INSERT INTO server_request_metrics (
+              endpoint, action, method, status_code, duration_ms, db_ms,
+              query_count, response_bytes, ip_address, user_id, username, user_role, error_message
+            ) VALUES (
+              ${endpoint}, ${actionVal || null}, ${method}, ${trackedStatus}, ${durationMs}, ${dbMs},
+              ${queryCount}, ${bytes}, ${ip}, ${user?.id || null},
+              ${user?.username ? String(user.username).slice(0, 110) : null},
+              ${user?.role ? String(user.role).slice(0, 35) : null},
+              ${errorMsg ? String(errorMsg).slice(0, 240) : null}
+            )
+          `;
+          scheduleBg(
+            insertMetric().catch(async (err) => {
+              const code = String(err?.code || "");
+              const msg = String(err?.message || "");
+              if (!securitySchemaEnsured && (code === "42P01" || /does not exist/i.test(msg))) {
+                await ensureSecurityMonitorSchema(sql);
+                return insertMetric().catch(() => {});
+              }
+            })
+          );
         } catch (_) {}
       };
 

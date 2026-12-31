@@ -6,9 +6,7 @@ const AUTH_COOKIE_NAME = "ipos_auth";
 const SECURITY_COOKIE_NAME = "ipos_sec_token";
 
 let runtimeJwtSecretCache = null;
-let runtimeSecretPromise = null;
 let sessionSchemaEnsured = false;
-let sessionSchemaPromise = null;
 
 function b64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), "utf8");
@@ -143,38 +141,41 @@ async function resolveSigningSecret(sql) {
   if (runtimeJwtSecretCache) return runtimeJwtSecretCache;
 
   if (sql && hasLiveDbEnv() && !isMockOrTestSqlEnv()) {
-    if (!runtimeSecretPromise) {
-      runtimeSecretPromise = (async () => {
-        try {
-          await sql`
-            CREATE TABLE IF NOT EXISTS security_runtime_secrets (
-              secret_key VARCHAR(64) PRIMARY KEY,
-              secret_value TEXT NOT NULL,
-              created_at TIMESTAMP DEFAULT NOW()
-            )
-          `;
-          const generated = crypto.randomBytes(64).toString("hex");
-          await sql`
-            INSERT INTO security_runtime_secrets (secret_key, secret_value)
-            VALUES ('jwt_signing_secret', ${generated})
-            ON CONFLICT (secret_key) DO NOTHING
-          `;
-          const rows = await sql`
-            SELECT secret_value FROM security_runtime_secrets
-            WHERE secret_key = 'jwt_signing_secret' LIMIT 1
-          `;
-          if (rows && rows[0] && rows[0].secret_value) {
-            runtimeJwtSecretCache = String(rows[0].secret_value);
-            return runtimeJwtSecretCache;
-          }
-        } catch (err) {
-          console.error("[authSession] Failed to resolve DB runtime secret:", err.message);
-        }
-        return null;
-      })();
+    try {
+      const existingRows = await sql`
+        SELECT secret_value FROM security_runtime_secrets
+        WHERE secret_key = 'jwt_signing_secret' LIMIT 1
+      `.catch(async () => {
+        await sql`
+          CREATE TABLE IF NOT EXISTS security_runtime_secrets (
+            secret_key VARCHAR(64) PRIMARY KEY,
+            secret_value TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT NOW()
+          )
+        `;
+        return [];
+      });
+      if (existingRows && existingRows[0] && existingRows[0].secret_value) {
+        runtimeJwtSecretCache = String(existingRows[0].secret_value);
+        return runtimeJwtSecretCache;
+      }
+      const generated = crypto.randomBytes(64).toString("hex");
+      await sql`
+        INSERT INTO security_runtime_secrets (secret_key, secret_value)
+        VALUES ('jwt_signing_secret', ${generated})
+        ON CONFLICT (secret_key) DO NOTHING
+      `;
+      const rows = await sql`
+        SELECT secret_value FROM security_runtime_secrets
+        WHERE secret_key = 'jwt_signing_secret' LIMIT 1
+      `;
+      if (rows && rows[0] && rows[0].secret_value) {
+        runtimeJwtSecretCache = String(rows[0].secret_value);
+        return runtimeJwtSecretCache;
+      }
+    } catch (err) {
+      console.error("[authSession] Failed to resolve DB runtime secret:", err.message);
     }
-    const dbSec = await runtimeSecretPromise;
-    if (dbSec) return dbSec;
   }
 
   return envSecret || LEGACY_FALLBACK_JWT_SECRET;
@@ -182,25 +183,20 @@ async function resolveSigningSecret(sql) {
 
 async function ensureSessionSchema(sql) {
   if (!sql || sessionSchemaEnsured || isMockOrTestSqlEnv()) return;
-  if (!sessionSchemaPromise) {
-    sessionSchemaPromise = (async () => {
-      try {
-        await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INT DEFAULT 1`;
-        await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_logout_at TIMESTAMP`;
-        await sql`
-          CREATE TABLE IF NOT EXISTS revoked_tokens (
-            jti VARCHAR(96) PRIMARY KEY,
-            user_id INT,
-            expires_at TIMESTAMP,
-            revoked_at TIMESTAMP DEFAULT NOW()
-          )
-        `;
-        await sql`CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at)`;
-        sessionSchemaEnsured = true;
-      } catch (_) {}
-    })();
-  }
-  await sessionSchemaPromise;
+  try {
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INT DEFAULT 1`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_logout_at TIMESTAMP`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS revoked_tokens (
+        jti VARCHAR(96) PRIMARY KEY,
+        user_id INT,
+        expires_at TIMESTAMP,
+        revoked_at TIMESTAMP DEFAULT NOW()
+      )
+    `;
+    await sql`CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at)`;
+    sessionSchemaEnsured = true;
+  } catch (_) {}
 }
 
 function parseCookies(req) {
@@ -319,7 +315,9 @@ function appendSetCookieHeader(res, cookieStr) {
 function isHttpsRequest(req) {
   const proto = String(req?.headers?.["x-forwarded-proto"] || "").toLowerCase();
   const host = String(req?.headers?.host || "").toLowerCase();
-  if (proto === "https") return true;
+  const fullUrl = String(req?.fullUrl || "").toLowerCase();
+  const cfVisitor = String(req?.headers?.["cf-visitor"] || "").toLowerCase();
+  if (proto === "https" || fullUrl.startsWith("https://") || cfVisitor.includes('"https"')) return true;
   if (
     (process.env.VERCEL || process.env.CF_PAGES) &&
     !host.startsWith("localhost") &&
@@ -402,7 +400,6 @@ async function verifySessionToken(req, sql) {
       const envSecret = String(process.env.JWT_SECRET || "").trim();
       if (!envSecret || envSecret === LEGACY_FALLBACK_JWT_SECRET || envSecret.length < 16) {
         runtimeJwtSecretCache = null;
-        runtimeSecretPromise = null;
         secret = await resolveSigningSecret(sql);
         decoded = verifyJwtHS256(token, secret);
       }
@@ -413,10 +410,9 @@ async function verifySessionToken(req, sql) {
   if (!decoded || !decoded.id) return null;
 
   if (sql && shouldEnforceDbSessionCheck(sql)) {
-    try {
-      await ensureSessionSchema(sql);
+    const querySessionRow = async () => {
       const jtiParam = decoded.jti ? String(decoded.jti) : "";
-      const rows = await sql`
+      return sql`
         SELECT u.id, u.is_active, COALESCE(u.session_version, 1) AS session_version, u.last_logout_at,
                (rt.jti IS NOT NULL) AS is_revoked
         FROM users u
@@ -424,6 +420,16 @@ async function verifySessionToken(req, sql) {
         WHERE u.id = ${parseInt(decoded.id, 10)}
         LIMIT 1
       `;
+    };
+    try {
+      let rows;
+      try {
+        rows = await querySessionRow();
+        sessionSchemaEnsured = true;
+      } catch (qErr) {
+        await ensureSessionSchema(sql);
+        rows = await querySessionRow();
+      }
       if (rows && rows.length > 0) {
         const u = rows[0];
         if (u.is_active === false || u.is_revoked === true) return null;
@@ -475,7 +481,10 @@ function isTrustedOrigin(origin, req = null) {
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(clean)) return true;
 
   // Allow same-host origin automatically (works for custom domains, *.pages.dev, *.workers.dev, *.vercel.app)
-  const reqHost = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "").toLowerCase();
+  let reqHost = String(req?.headers?.["x-forwarded-host"] || req?.headers?.host || "").toLowerCase();
+  if (!reqHost && req?.fullUrl) {
+    try { reqHost = new URL(req.fullUrl).host.toLowerCase(); } catch (_) {}
+  }
   if (reqHost) {
     try {
       const originHost = new URL(clean).host.toLowerCase();

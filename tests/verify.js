@@ -1141,6 +1141,80 @@ async function run() {
     const listAggData = await listAggRes.json();
     assert(listAggData.orders.length >= 1 && listAggData.summary.zomato_orders >= 1);
     console.log("   OK (Zomato & Swiggy webhook security, HMAC verification, idempotent rider sync, KOT firing & hub verified)");
+
+    console.log("17. Verifying Cloudflare Worker waitUntil telemetry, HTTPS custom-domain login cookies & anti-loop frontend guards...");
+    const waitUntilCaptured = [];
+    const mockCtx = {
+      waitUntil(p) { waitUntilCaptured.push(Promise.resolve(p)); }
+    };
+    const savedFetchForAuthTest = globalThis.fetch;
+    try {
+      process.env.DATABASE_URL = "postgres://user:pass@ep-mock.neon.tech/neondb?sslmode=require";
+      globalThis.fetch = async (_url, opts) => {
+        const body = JSON.parse(opts?.body || "{}");
+        const q = String(body.query || "");
+        if (/SELECT \* FROM security_settings/i.test(q)) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: async () => ({
+              fields: [
+                { name: "id", dataTypeID: 23 },
+                { name: "login_protection_enabled", dataTypeID: 16 },
+                { name: "max_wrong_attempts", dataTypeID: 23 },
+                { name: "lockout_scope", dataTypeID: 25 },
+                { name: "auto_unlock_minutes", dataTypeID: 23 }
+              ],
+              rows: [["1", "t", "5", "ip_only", "15"]]
+            })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({ fields: [], rows: [] })
+        };
+      };
+
+      const cfLoginRes = await handleCloudflareRequest(authHandler, {
+        request: new Request("https://akshaya.inspenox.in/api/auth/login", {
+          method: "POST",
+          headers: {
+            "host": "akshaya.inspenox.in",
+            "content-type": "application/json",
+            "origin": "https://akshaya.inspenox.in",
+            "x-erp-session-mode": "httponly"
+          },
+          body: JSON.stringify({ username: "unknown_user_probe", password: "wrong_password" })
+        }),
+        env: { DATABASE_URL: "postgres://user:pass@ep-mock.neon.tech/neondb?sslmode=require" },
+        ctx: mockCtx
+      });
+      assert.strictEqual(cfLoginRes.status, 401);
+      const cfLoginBody = await cfLoginRes.json();
+      assert.strictEqual(cfLoginBody.error, "Invalid credentials");
+      assert(waitUntilCaptured.length >= 1, "cf-adapter must forward background metric/audit promises to ctx.waitUntil");
+      await Promise.allSettled(waitUntilCaptured);
+
+      const { setHttpOnlyAuthCookie } = require("../shared/authSession");
+      let capturedCookie = null;
+      setHttpOnlyAuthCookie(
+        { setHeader(k, v) { if (String(k).toLowerCase() === "set-cookie") capturedCookie = v; }, getHeader() { return null; } },
+        { fullUrl: "https://akshaya.inspenox.in/api/auth/login", headers: { host: "akshaya.inspenox.in" } },
+        "sample_jwt_tok"
+      );
+      assert(Array.isArray(capturedCookie) && String(capturedCookie[0]).includes("Secure"), "Custom HTTPS domain on CF Workers must receive Secure HttpOnly cookie");
+    } finally {
+      globalThis.fetch = savedFetchForAuthTest;
+    }
+
+    const loginJsSrc = fs.readFileSync(path.join(ROOT, "admin", "login.js"), "utf8");
+    const dashJsSrc = fs.readFileSync(path.join(ROOT, "admin", "dashboard.js"), "utf8");
+    assert(loginJsSrc.includes("AbortController") && loginJsSrc.includes("/auth/me?menus_only=1"), "login.js must verify session via /auth/me before redirect and guard fetch with timeout");
+    assert(dashJsSrc.includes("clearLocalAuthSession"), "dashboard.js must clear stale localStorage session on 401 before redirecting to /admin/");
+    console.log("   OK (CF Workers ctx.waitUntil telemetry, Secure custom-domain cookies, and login/dashboard anti-loop guards verified)");
     } finally {
       for (const [k, v] of Object.entries(prevSamsungEnv)) {
         if (v === undefined) delete process.env[k];

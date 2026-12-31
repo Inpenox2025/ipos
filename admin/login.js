@@ -18,7 +18,7 @@ document.addEventListener("input", (e) => {
   el.setCustomValidity(hasSqlInjectionInput(el.value) ? "Unsafe SQL syntax blocked." : "");
 }, true);
 
-function checkAuthAndRedirect() {
+async function checkAuthAndRedirect() {
   const token = localStorage.getItem("ipos_token");
   if (!token) return;
   try {
@@ -33,7 +33,30 @@ function checkAuthAndRedirect() {
         return;
       }
     }
-    window.location.replace("/admin/dashboard.html");
+    const headers = {};
+    if (token !== "__httponly__" && token !== "__cookie__") {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const tId = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+    const res = await fetch(`${API_BASE}/auth/me?menus_only=1`, {
+      credentials: "same-origin",
+      headers,
+      ...(ctrl ? { signal: ctrl.signal } : {})
+    });
+    if (tId) clearTimeout(tId);
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data && data.success) {
+        window.location.replace("/admin/dashboard");
+        return;
+      }
+    }
+    if (res.status === 401 || res.status === 403) {
+      localStorage.removeItem("ipos_token");
+      localStorage.removeItem("ipos_user");
+      localStorage.removeItem("ipos_session_expires_at");
+    }
   } catch (_) {}
 }
 checkAuthAndRedirect();
@@ -87,17 +110,31 @@ document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
   btn.textContent = "⏳ Signing in...";
 
   try {
-    const res = await fetch(`${API_BASE}/auth/login`, {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Erp-Session-Mode": "httponly"
-      },
-      body: JSON.stringify({ username, password })
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || "Invalid credentials");
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
+    let res;
+    try {
+      res = await fetch(`${API_BASE}/auth/login`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Erp-Session-Mode": "httponly"
+        },
+        body: JSON.stringify({ username, password }),
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      });
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+    const rawText = await res.text();
+    let data = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch (_) {
+      data = { error: res.ok ? "Unexpected response from server." : `Server error (${res.status}). Please retry.` };
+    }
+    if (!res.ok || !data.success) throw new Error(data.error || `Login failed (HTTP ${res.status})`);
 
     localStorage.setItem("ipos_token", data.cookie_auth ? "__httponly__" : data.token || "__httponly__");
     localStorage.setItem("ipos_user", JSON.stringify(data.user));
@@ -110,9 +147,13 @@ document.getElementById("loginForm")?.addEventListener("submit", async (e) => {
     } else {
       localStorage.removeItem("ipos_session_expires_at");
     }
-    window.location.replace("/admin/dashboard.html");
+    window.location.replace("/admin/dashboard");
   } catch (err) {
-    errEl.textContent = err.message || "Login failed";
+    if (err && err.name === "AbortError") {
+      errEl.textContent = "Login request timed out. Please check your connection and try again.";
+    } else {
+      errEl.textContent = err.message || "Login failed";
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = "Sign In to POS";

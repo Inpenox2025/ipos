@@ -27,7 +27,7 @@ const routes = {
 const BLOCKED_STATIC_RE =
   /^\/(shared|lib|functions|scripts|tests|node_modules|public|\.git|\.wrangler)\/|^\/(\.env|package\.json|package-lock\.json|vercel\.json|wrangler\.toml|dev-server\.js|.*\.md$)|^\/api\/[^/]+\.js$/i;
 
-async function handleApi(request, env, paramsPath = null) {
+async function handleApi(request, env, paramsPath = null, ctx = null) {
   const url = new URL(request.url);
   let segments = [];
   if (paramsPath && Array.isArray(paramsPath) && paramsPath.length > 0) {
@@ -60,20 +60,20 @@ async function handleApi(request, env, paramsPath = null) {
     request = new Request(url.toString(), request);
   }
 
-  return handleCloudflareRequest(handler, { request, env });
+  return handleCloudflareRequest(handler, { request, env, ctx });
 }
 
 // Cloudflare Pages Functions entrypoint
 async function onRequest(context) {
-  return handleApi(context.request, context.env, context.params ? context.params.path : null);
+  return handleApi(context.request, context.env, context.params ? context.params.path : null, context);
 }
 
 // Cloudflare Workers (with Static Assets) entrypoint
 const workerExport = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/")) {
-      return handleApi(request, env);
+      return handleApi(request, env, null, ctx);
     }
     if (BLOCKED_STATIC_RE.test(url.pathname)) {
       return new Response(JSON.stringify({ error: "Not found" }), {
