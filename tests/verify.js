@@ -1215,6 +1215,130 @@ async function run() {
     assert(loginJsSrc.includes("AbortController") && loginJsSrc.includes("/auth/me?menus_only=1"), "login.js must verify session via /auth/me before redirect and guard fetch with timeout");
     assert(dashJsSrc.includes("clearLocalAuthSession"), "dashboard.js must clear stale localStorage session on 401 before redirecting to /admin/");
     console.log("   OK (CF Workers ctx.waitUntil telemetry, Secure custom-domain cookies, and login/dashboard anti-loop guards verified)");
+
+    console.log("18. Verifying Store Admin staff password reset RBAC, restaurant isolation, session revocation & UI...");
+    const savedFetchForResetTest = globalThis.fetch;
+    let updatedPasswordHash = null;
+    let bumpedSessionVersionForId = null;
+    try {
+      globalThis.fetch = async (_url, opts) => {
+        const body = JSON.parse(opts?.body || "{}");
+        const q = String(body.query || "");
+        const params = Array.isArray(body.params) ? body.params : [];
+        let fields = [];
+        let rows = [];
+        if (/FROM users u[\s\S]*LEFT JOIN revoked_tokens rt/i.test(q)) {
+          const uid = Number(params[2]);
+          fields = [
+            { name: "id", dataTypeID: 23 },
+            { name: "is_active", dataTypeID: 16 },
+            { name: "session_version", dataTypeID: 23 },
+            { name: "last_logout_at", dataTypeID: 1114 },
+            { name: "is_revoked", dataTypeID: 16 }
+          ];
+          rows = [[String(uid), "t", "1", null, "f"]];
+        } else if (/SELECT u\.id, u\.staff_id, u\.restaurant_id, u\.username, u\.full_name, u\.role/i.test(q)) {
+          fields = [
+            { name: "id", dataTypeID: 23 },
+            { name: "staff_id", dataTypeID: 23 },
+            { name: "restaurant_id", dataTypeID: 23 },
+            { name: "username", dataTypeID: 25 },
+            { name: "full_name", dataTypeID: 25 },
+            { name: "role", dataTypeID: 25 },
+            { name: "is_active", dataTypeID: 16 },
+            { name: "staff_restaurant_id", dataTypeID: 23 }
+          ];
+          const lookupVal = Number(params[0]);
+          if (/WHERE u\.staff_id =/i.test(q) && lookupVal === 3) {
+            rows = [["3", "3", "1", "cashier1", "Front Counter Cashier", "cashier", "t", "1"]];
+          } else if (/WHERE u\.staff_id =/i.test(q) && lookupVal === 99) {
+            rows = [["99", "99", "2", "branch2_cashier", "Branch 2 Cashier", "cashier", "t", "2"]];
+          } else if (/WHERE u\.id =/i.test(q) && lookupVal === 1) {
+            rows = [["1", null, "1", "superadmin", "Platform Superadmin", "superadmin", "t", null]];
+          }
+        } else if (/SELECT id FROM restaurants[\s\S]*parent_restaurant_id/i.test(q)) {
+          fields = [{ name: "id", dataTypeID: 23 }];
+          rows = [];
+        } else if (/UPDATE users[\s\S]*SET password_hash =/i.test(q)) {
+          updatedPasswordHash = String(params[0] || "");
+        } else if (/UPDATE users SET session_version =/i.test(q)) {
+          bumpedSessionVersionForId = Number(params[0]);
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ "content-type": "application/json" }),
+          json: async () => ({ fields, rows })
+        };
+      };
+
+      // Waiter cannot reset staff password
+      const waiterDenied = await handleCloudflareRequest(empHandler, {
+        request: new Request("https://ipos.pages.dev/api/employees?action=staff-reset-password", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${waiterToken}` },
+          body: JSON.stringify({ staff_id: 3, new_password: "NewCashier@2026" })
+        }),
+        env: {}
+      });
+      assert.strictEqual(waiterDenied.status, 403);
+
+      // Storeadmin cannot reset another restaurant's staff password
+      const crossRestDenied = await handleCloudflareRequest(empHandler, {
+        request: new Request("https://ipos.pages.dev/api/employees?action=staff-reset-password", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({ staff_id: 99, new_password: "NewCashier@2026" })
+        }),
+        env: {}
+      });
+      assert.strictEqual(crossRestDenied.status, 403);
+
+      // Storeadmin cannot reset superadmin password
+      const superDenied = await handleCloudflareRequest(empHandler, {
+        request: new Request("https://ipos.pages.dev/api/employees?action=staff-reset-password", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({ user_id: 1, new_password: "NewSuper@2026" })
+        }),
+        env: {}
+      });
+      assert.strictEqual(superDenied.status, 403);
+
+      // Short password rejected
+      const shortDenied = await handleCloudflareRequest(empHandler, {
+        request: new Request("https://ipos.pages.dev/api/employees?action=staff-reset-password", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({ staff_id: 3, new_password: "123" })
+        }),
+        env: {}
+      });
+      assert.strictEqual(shortDenied.status, 400);
+
+      // Storeadmin CAN reset own store staff password & active sessions get revoked
+      const okReset = await handleCloudflareRequest(empHandler, {
+        request: new Request("https://ipos.pages.dev/api/employees?action=staff-reset-password", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${adminToken}` },
+          body: JSON.stringify({ staff_id: 3, new_password: "NewCashier@2026" })
+        }),
+        env: {}
+      });
+      assert.strictEqual(okReset.status, 200);
+      const okResetBody = await okReset.json();
+      assert.strictEqual(okResetBody.success, true);
+      assert.strictEqual(okResetBody.username, "cashier1");
+      assert(updatedPasswordHash && updatedPasswordHash.startsWith("pbkdf2$"), "Password must be hashed with PBKDF2");
+      assert.strictEqual(await verifyPassword("NewCashier@2026", updatedPasswordHash), true);
+      assert.strictEqual(bumpedSessionVersionForId, 3, "Session version must be bumped to revoke existing sessions");
+
+      const staffJsSrc = fs.readFileSync(path.join(ROOT, "admin", "modules", "staff.js"), "utf8");
+      assert(staffJsSrc.includes("staff-reset-password") && staffJsSrc.includes("openResetPasswordModal") && staffJsSrc.includes("resetPwBtn"));
+      console.log("   OK (Store Admin staff password reset, multi-tenant isolation, session revocation & UI verified)");
+    } finally {
+      globalThis.fetch = savedFetchForResetTest;
+    }
     } finally {
       for (const [k, v] of Object.entries(prevSamsungEnv)) {
         if (v === undefined) delete process.env[k];

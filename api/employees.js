@@ -1,6 +1,6 @@
 const { getSQL } = require("../shared/db");
-const { extractAuthToken, verifySessionToken, hashPassword } = require("../shared/authSession");
-const { toSafeInt, toSafeNum, toSafeDateStr, canAccessRestaurant, resolveTargetRestaurantId, isSuperadminUser, safeErrorPayload } = require("../shared/sqlSafety");
+const { extractAuthToken, verifySessionToken, hashPassword, revokeUserSessions } = require("../shared/authSession");
+const { toSafeInt, toSafeNum, toSafeDateStr, canAccessRestaurant, resolveTargetRestaurantId, isSuperadminUser, hasAnyRole, safeErrorPayload } = require("../shared/sqlSafety");
 const { withRequestMonitor } = require("../shared/securityMonitor");
 const { MODULE_AUDIT_TABLES, ensureAuditColumnsForTables, formatActorDisplayName } = require("../shared/auditTrail");
 const {
@@ -46,7 +46,28 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
             WHERE s.is_active = true
             ORDER BY s.restaurant_id ASC, s.id ASC
           `;
-      return res.status(200).json({ success: true, staff: rows });
+
+      let portalUsers = [];
+      if (hasAnyRole(user, ["storeadmin"])) {
+        portalUsers = restId
+          ? await sql`
+              SELECT u.id, u.staff_id, u.restaurant_id, u.username, u.full_name, u.role, u.email, u.phone, u.is_active, r.name AS restaurant_name
+              FROM users u
+              LEFT JOIN restaurants r ON u.restaurant_id = r.id
+              WHERE u.restaurant_id = ${restId}
+                AND (${isSuper} OR LOWER(COALESCE(u.role, '')) NOT IN ('superadmin', 'super_admin'))
+              ORDER BY u.id ASC
+            `
+          : await sql`
+              SELECT u.id, u.staff_id, u.restaurant_id, u.username, u.full_name, u.role, u.email, u.phone, u.is_active, r.name AS restaurant_name
+              FROM users u
+              LEFT JOIN restaurants r ON u.restaurant_id = r.id
+              WHERE LOWER(COALESCE(u.role, '')) NOT IN ('superadmin', 'super_admin')
+              ORDER BY u.restaurant_id ASC, u.id ASC
+            `;
+      }
+
+      return res.status(200).json({ success: true, staff: rows, portal_users: portalUsers });
     }
 
     if (action === "staff-save") {
@@ -77,6 +98,9 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
     }
 
     if (action === "staff-enable-access") {
+      if (!hasAnyRole(user, ["storeadmin"])) {
+        return res.status(403).json({ error: "Store Admin or Superadmin access required" });
+      }
       const b = req.body || {};
       const staffId = toSafeInt(b.staff_id);
       if (!staffId || !b.username || !b.password || String(b.password).length < 6) {
@@ -87,23 +111,98 @@ module.exports = withRequestMonitor("employees", async function handler(req, res
       const st = stRows[0];
       if (!(await canAccessRestaurant(sql, user, st.restaurant_id))) return res.status(403).json({ error: "Access denied" });
 
-      const role = String(b.role || st.role_title || "waiter").toLowerCase();
-      if (role === "superadmin" && !isSuper) return res.status(403).json({ error: "Forbidden role" });
+      const role = String(b.role || st.role_title || "waiter").toLowerCase().trim();
+      if ((role === "superadmin" || role === "super_admin") && !isSuper) {
+        return res.status(403).json({ error: "Forbidden role" });
+      }
 
-      const existing = await sql`SELECT id FROM users WHERE staff_id = ${staffId} LIMIT 1`;
+      const existing = await sql`SELECT id, role FROM users WHERE staff_id = ${staffId} LIMIT 1`;
       if (existing.length) {
+        if (isSuperadminUser(existing[0]) && !isSuper) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
         await sql`
-          UPDATE users SET username = ${String(b.username).trim()}, role = ${role},
-          password_hash = ${hashPassword(b.password)}, is_active = true
+          UPDATE users
+          SET username = ${String(b.username).trim()}, role = ${role},
+              password_hash = ${hashPassword(b.password)}, is_active = true,
+              modified_by = ${user.id}, modified_by_name = ${actorName}, modified_at = NOW()
           WHERE id = ${existing[0].id}
         `;
+        await revokeUserSessions(sql, existing[0].id, { bumpVersion: true });
       } else {
         await sql`
-          INSERT INTO users (restaurant_id, staff_id, username, full_name, password_hash, email, phone, role, is_active)
-          VALUES (${st.restaurant_id}, ${staffId}, ${String(b.username).trim()}, ${st.full_name}, ${hashPassword(b.password)}, ${st.email}, ${st.phone}, ${role}, true)
+          INSERT INTO users (restaurant_id, staff_id, username, full_name, password_hash, email, phone, role, is_active, modified_by, modified_by_name, modified_at)
+          VALUES (${st.restaurant_id}, ${staffId}, ${String(b.username).trim()}, ${st.full_name}, ${hashPassword(b.password)}, ${st.email}, ${st.phone}, ${role}, true, ${user.id}, ${actorName}, NOW())
         `;
       }
       return res.status(200).json({ success: true, message: "Login credentials enabled for staff member" });
+    }
+
+    if (action === "staff-reset-password") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+      if (!hasAnyRole(user, ["storeadmin"])) {
+        return res.status(403).json({ error: "Store Admin or Superadmin access required" });
+      }
+      const b = req.body || {};
+      const staffId = toSafeInt(b.staff_id);
+      const userId = toSafeInt(b.user_id);
+      const newPw = b.new_password;
+      if (!staffId && !userId) {
+        return res.status(400).json({ error: "Staff ID or User ID required" });
+      }
+      if (!newPw || String(newPw).length < 6) {
+        return res.status(400).json({ error: "New password must be at least 6 characters" });
+      }
+
+      const targetRows = userId
+        ? await sql`
+            SELECT u.id, u.staff_id, u.restaurant_id, u.username, u.full_name, u.role, u.is_active,
+                   s.restaurant_id AS staff_restaurant_id
+            FROM users u
+            LEFT JOIN staff s ON u.staff_id = s.id
+            WHERE u.id = ${userId}
+            LIMIT 1
+          `
+        : await sql`
+            SELECT u.id, u.staff_id, u.restaurant_id, u.username, u.full_name, u.role, u.is_active,
+                   s.restaurant_id AS staff_restaurant_id
+            FROM users u
+            LEFT JOIN staff s ON u.staff_id = s.id
+            WHERE u.staff_id = ${staffId}
+            LIMIT 1
+          `;
+
+      if (!targetRows.length) {
+        return res.status(404).json({ error: "Portal login account not found for this staff member. Enable portal login first." });
+      }
+      const targetUser = targetRows[0];
+      if (staffId && userId && Number(targetUser.staff_id || 0) !== staffId) {
+        return res.status(400).json({ error: "Staff and user account mismatch" });
+      }
+      if (isSuperadminUser(targetUser) && !isSuper) {
+        return res.status(403).json({ error: "Only Superadmin can reset a Superadmin password" });
+      }
+
+      const targetRestId = toSafeInt(targetUser.restaurant_id ?? targetUser.staff_restaurant_id);
+      if (!(await canAccessRestaurant(sql, user, targetRestId))) {
+        return res.status(403).json({ error: "Access denied for another restaurant's staff" });
+      }
+
+      await sql`
+        UPDATE users
+        SET password_hash = ${hashPassword(newPw)},
+            modified_by = ${user.id},
+            modified_by_name = ${actorName},
+            modified_at = NOW()
+        WHERE id = ${targetUser.id}
+      `;
+      await revokeUserSessions(sql, targetUser.id, { bumpVersion: true });
+      return res.status(200).json({
+        success: true,
+        user_id: targetUser.id,
+        username: targetUser.username,
+        message: `Password reset for "${targetUser.username}" and active sessions revoked`
+      });
     }
 
     if (action === "staff-delete") {

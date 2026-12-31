@@ -188,16 +188,117 @@ window.openLoyaltyConfigModal = openLoyaltyConfigModal;
 async function renderStaffListUI(sub) {
   const effRest = window.getEffectiveRestaurantId();
   const targetRest = effRest === "all" ? 1 : effRest;
+  const callerRole = String(window.currentUser?.role || "").toLowerCase().trim();
+  const canResetStaffPassword = ["superadmin", "super_admin", "storeadmin"].includes(callerRole);
 
   sub.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
       <h3>🧑‍🍳 Staff Directory &amp; Role Portal Access</h3>
       <button class="btn btn-primary" id="addStaffBtn">+ Add Staff Member</button>
     </div>
     <div class="table-container"><table class="data-table"><thead><tr><th>Code</th><th>Name</th><th>Role</th><th>Phone</th><th>Portal Login</th><th>Actions</th></tr></thead><tbody id="stfBody"></tbody></table></div>
+    <div id="extraPortalUsersWrap" style="margin-top:20px;display:none;">
+      <h4 style="font-size:14px;font-weight:700;margin-bottom:8px;">🔐 Additional Store Portal Login Accounts</h4>
+      <div class="table-container"><table class="data-table"><thead><tr><th>Username</th><th>Full Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody id="extraPortalBody"></tbody></table></div>
+    </div>
   `;
 
   let staffCache = [];
+  let portalUsersCache = [];
+
+  function openResetPasswordModal({ staffId = null, userId = null, fullName = "", username = "", role = "" }) {
+    const ov = document.createElement("div");
+    ov.className = "modal-overlay";
+    ov.innerHTML = `<div class="modal-box" style="max-width:440px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3>🔑 Reset Staff Password</h3>
+        <button type="button" class="btn btn-xs btn-outline closeM">&times;</button>
+      </div>
+      <div style="margin:10px 0 12px;padding:10px 12px;border-radius:10px;background:var(--bg2,rgba(255,255,255,0.04));border:1px solid var(--border);font-size:13px;">
+        <div><strong>${esc(fullName || username)}</strong> ${role ? `<span class="badge badge-info">${esc(role)}</span>` : ""}</div>
+        <div style="color:var(--text3);margin-top:2px;">Username: <code>${esc(username)}</code></div>
+      </div>
+      <form id="stfResetPwForm">
+        <div class="form-group">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <label class="form-label" style="margin:0;">New Password * (min 6 chars)</label>
+            <button type="button" class="btn btn-xs btn-outline" id="genStaffPwBtn">🎲 Generate</button>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <input type="password" id="stfNewPw" class="form-input" required minlength="6" placeholder="Enter new password" autocomplete="new-password">
+            <button type="button" class="btn btn-secondary" id="toggleStfPwBtn" title="Show/Hide Password">👁️</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Confirm New Password *</label>
+          <input type="password" id="stfConfirmPw" class="form-input" required minlength="6" placeholder="Re-enter new password" autocomplete="new-password">
+        </div>
+        <div id="stfGenNotice" style="display:none;font-size:12px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.35);margin-bottom:10px;"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary closeM">Cancel</button>
+          <button type="submit" class="btn btn-warning" id="stfResetSubmitBtn">🔑 Reset Password</button>
+        </div>
+      </form>
+    </div>`;
+    document.body.appendChild(ov);
+    ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+
+    const pwInp = ov.querySelector("#stfNewPw");
+    const confInp = ov.querySelector("#stfConfirmPw");
+    const noticeEl = ov.querySelector("#stfGenNotice");
+
+    ov.querySelector("#toggleStfPwBtn").onclick = () => {
+      const show = pwInp.type === "password";
+      pwInp.type = show ? "text" : "password";
+      confInp.type = show ? "text" : "password";
+    };
+
+    ov.querySelector("#genStaffPwBtn").onclick = () => {
+      const rnd = Math.floor(1000 + Math.random() * 9000);
+      const cleanRole = String(role || "Staff").replace(/[^a-zA-Z]/g, "").slice(0, 6);
+      const cap = (cleanRole.charAt(0).toUpperCase() + cleanRole.slice(1).toLowerCase()) || "Staff";
+      const gen = `${cap}@${rnd}`;
+      pwInp.value = gen;
+      confInp.value = gen;
+      pwInp.type = "text";
+      confInp.type = "text";
+      noticeEl.style.display = "block";
+      noticeEl.innerHTML = `Generated password: <code>${esc(gen)}</code> — share this securely with the staff member.`;
+    };
+
+    ov.querySelector("#stfResetPwForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const pw = pwInp.value;
+      if (pw.length < 6) return showToast("Password must be at least 6 characters", "error");
+      if (pw !== confInp.value) return showToast("Passwords do not match", "error");
+      const btn = ov.querySelector("#stfResetSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳ Updating...";
+      try {
+        const res = await fetch(`${API_BASE}/employees?action=staff-reset-password`, {
+          method: "POST", headers: authHeaders(),
+          body: JSON.stringify({ staff_id: staffId, user_id: userId, new_password: pw })
+        });
+        const d = await res.json();
+        showToast(d.message || d.error, res.ok && d.success ? "success" : "error");
+        if (res.ok && d.success) {
+          ov.remove();
+          if (userId && window.currentUser && Number(userId) === Number(window.currentUser.id)) {
+            showToast("You reset your own password — please sign in again.", "warning");
+            setTimeout(() => window.logout?.(false), 1200);
+            return;
+          }
+          load();
+        }
+      } catch (err) {
+        showToast(err.message || "Reset failed", "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "🔑 Reset Password";
+      }
+    };
+  }
+
   function openStaffModal(st = null) {
     const ov = document.createElement("div");
     ov.className = "modal-overlay";
@@ -220,10 +321,22 @@ async function renderStaffListUI(sub) {
           </div>
           <div class="form-group"><label class="form-label">Monthly Salary (₹)</label><input type="number" step="100" id="sfSal" class="form-input" value="${Number(st?.salary ?? 0)}"></div>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-secondary closeM">Cancel</button><button type="submit" class="btn btn-primary">💾 Save Staff</button></div>
+        <div class="modal-footer" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div>
+            ${canResetStaffPassword && st?.username ? `<button type="button" class="btn btn-warning" id="editModalResetPwBtn">🔑 Reset Portal Password</button>` : ""}
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-secondary closeM">Cancel</button>
+            <button type="submit" class="btn btn-primary">💾 Save Staff</button>
+          </div>
+        </div>
       </form></div>`;
     document.body.appendChild(ov);
     ov.querySelectorAll(".closeM").forEach((b) => b.onclick = () => ov.remove());
+    ov.querySelector("#editModalResetPwBtn")?.addEventListener("click", () => {
+      ov.remove();
+      openResetPasswordModal({ staffId: st.id, userId: st.user_id, fullName: st.full_name, username: st.username, role: st.login_role || st.role_title });
+    });
     ov.querySelector("#stfForm").onsubmit = async (e) => {
       e.preventDefault();
       const res = await fetch(`${API_BASE}/employees?action=staff-save`, {
@@ -247,7 +360,10 @@ async function renderStaffListUI(sub) {
 
   async function load() {
     const res = await fetch(`${API_BASE}/employees?action=staff-list&restaurant_id=${effRest}`, { headers: authHeaders() });
-    staffCache = (await res.json()).staff || [];
+    const listData = await res.json();
+    staffCache = listData.staff || [];
+    portalUsersCache = listData.portal_users || [];
+
     document.getElementById("stfBody").innerHTML = staffCache.map((s) => `
       <tr>
         <td><code>${esc(s.staff_code || s.id)}</code></td>
@@ -258,13 +374,45 @@ async function renderStaffListUI(sub) {
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn btn-xs btn-secondary editStfBtn" data-id="${s.id}">✏️ Edit</button>
+            ${canResetStaffPassword && s.username ? `<button class="btn btn-xs btn-warning resetPwBtn" data-id="${s.id}">🔑 Reset Password</button>` : ""}
             <button class="btn btn-xs btn-danger delStfBtn" data-id="${s.id}">Remove</button>
           </div>
         </td>
       </tr>
     `).join("") || `<tr><td colspan="6" style="text-align:center;">No staff members yet.</td></tr>`;
 
+    const linkedUserIds = new Set(staffCache.filter((s) => s.user_id).map((s) => Number(s.user_id)));
+    const unlinkedPortalUsers = portalUsersCache.filter((u) => !linkedUserIds.has(Number(u.id)));
+    const extraWrap = document.getElementById("extraPortalUsersWrap");
+    const extraBody = document.getElementById("extraPortalBody");
+    if (extraWrap && extraBody) {
+      if (canResetStaffPassword && unlinkedPortalUsers.length > 0) {
+        extraWrap.style.display = "block";
+        extraBody.innerHTML = unlinkedPortalUsers.map((u) => `
+          <tr>
+            <td><code>${esc(u.username)}</code></td>
+            <td><strong>${esc(u.full_name || u.username)}</strong>${u.restaurant_name ? `<br><small style="color:var(--text3);">${esc(u.restaurant_name)}</small>` : ""}</td>
+            <td><span class="badge badge-info">${esc(u.role)}</span></td>
+            <td><span class="badge ${u.is_active !== false ? "badge-success" : "badge-danger"}">${u.is_active !== false ? "Active" : "Disabled"}</span></td>
+            <td>
+              <button class="btn btn-xs btn-warning resetPortalPwBtn" data-uid="${u.id}">🔑 Reset Password</button>
+            </td>
+          </tr>
+        `).join("");
+        extraBody.querySelectorAll(".resetPortalPwBtn").forEach((b) => b.onclick = () => {
+          const u = portalUsersCache.find((x) => Number(x.id) === Number(b.dataset.uid));
+          if (u) openResetPasswordModal({ staffId: null, userId: u.id, fullName: u.full_name, username: u.username, role: u.role });
+        });
+      } else {
+        extraWrap.style.display = "none";
+      }
+    }
+
     sub.querySelectorAll(".editStfBtn").forEach((b) => b.onclick = () => openStaffModal(staffCache.find((x) => x.id == b.dataset.id)));
+    sub.querySelectorAll(".resetPwBtn").forEach((b) => b.onclick = () => {
+      const s = staffCache.find((x) => x.id == b.dataset.id);
+      if (s) openResetPasswordModal({ staffId: s.id, userId: s.user_id, fullName: s.full_name, username: s.username, role: s.login_role || s.role_title });
+    });
     sub.querySelectorAll(".enableLogBtn").forEach((b) => b.onclick = () => {
       const ov = document.createElement("div");
       ov.className = "modal-overlay";
